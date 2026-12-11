@@ -30,6 +30,7 @@ CATEGORY_PREFIXES = {
     'Equity': 'cm', 'Derivatives': 'fo', 'Indices': 'idx', 'ShortSelling': 'ss',
     'Volatility': 'vol', 'MarketActivity': 'ma', 'PriceBand': 'pb', 'PERatio': 'pe',
     'CorporateBonds': 'cb', 'DeliveryPositions': 'del', 'WDM': 'wdm',
+    'ParticipantOI': 'poi', 'GiftNifty': 'gift',
 }
 
 

@@ -1044,5 +1044,233 @@ class PathTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class MarketRegimePillarTests(unittest.TestCase):
+    """Parsers, publication rules and stores of the market-regime pillar sources."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_script('OGN v2.0-download.py', 'ogn_market_data_pillars')
+        cls.rules = cls.module.NSEMarketDataDownloader
+
+    def setUp(self):
+        self.downloader = object.__new__(self.rules)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_participant_oi_reads_both_header_eras_and_skips_a_misdated_file(self):
+        recent = ('""Participant wise Open Interest (no. of contracts) in Equity Derivatives as on '
+                  'Dec 10, 2026"",,,\n'
+                  'Client Type,Future Index Long,Future Stock Short       ,Total Long Contracts      \n'
+                  'Client,160062,264701,13280419\nDII,44254,4538140,5000\nFII,1,2,3\nPro,4,5,6\nTOTAL,7,8,9\n')
+        older = ('"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on '
+                 'January 02, 2012",,,,\n'
+                 'CLIENT_TYPE,Future Index Long,Future Stock Short,Total Long Contracts,\n'
+                 'Client,257881,208232,1722728,\nFII ,55396,28800,232886,\nPRO,1,2,3,\n'
+                 'Note: figures are provisional,,,,\n')
+        frame = self.downloader._parse_participant_oi(recent.encode(), DAY(2026, 12, 10))
+        self.assertEqual(frame['Symbol'].tolist(), ['Client', 'DII', 'FII', 'Pro', 'TOTAL'])
+        self.assertEqual(frame.columns.tolist(), ['Date', 'Symbol', 'Future Index Long',
+                                                  'Future Stock Short', 'Total Long Contracts'])
+        self.assertEqual(frame.loc[1, 'Future Stock Short'], 4538140)
+        self.assertEqual(set(frame['Date']), {DAY(2026, 12, 10)})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            frame = self.downloader._parse_participant_oi(older.encode(), DAY(2012, 1, 2))
+        self.assertEqual(frame['Symbol'].tolist(), ['Client', 'FII', 'Pro'])
+        self.assertIn('Note: figures are provisional', output.getvalue())
+        self.assertEqual(frame.columns[-1], 'Total Long Contracts')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(self.downloader._parse_participant_oi(recent.encode(), DAY(2026, 12, 11)))
+
+    def test_gift_nifty_keeps_nifty_futures_and_awaits_the_full_day_file(self):
+        bhavcopy = ('CONTRACT_D,PREVIOUS_S,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,CLOSE_PRIC,SETTLEMENT,'
+                    'NET_CHANGE,OI_NO_CON,TRADED_QUA,TRD_NO_CON,TRADED_VAL\n'
+                    'FUTIDXBANKNIFTY29-DEC-2026,64991,0,0,0,,64365,-.96,,0,0,0\n'
+                    'FUTIDXNIFTY29-DEC-2026,26092,26139.5,26182.5,25962.5,26057,26057,-.13,,57444,57444,2994015923\n'
+                    'FUTIDXNIFTY25-JAN-2027,26168.5,0,0,0,,26133.5,-.13,,0,0,0\n'
+                    'FUTIDXNIFTYIT29-DEC-2026,33549,0,0,0,,33396,-.45,,0,0,0\n').encode()
+        rows = self.downloader._parse_gift_nifty(bhavcopy, DAY(2026, 12, 1), 'GIFTNIFTY')
+        self.assertEqual(rows['Expiry'].tolist(), [DAY(2026, 12, 29), DAY(2027, 1, 25)])
+        self.assertEqual(rows['Close'].iloc[0], 26057.0)
+        self.assertTrue(np.isnan(rows['Close'].iloc[1]))
+
+        def published(full, session1):
+            return lambda url, referer=None: full if '/G_T1_' in url else session1
+        today = datetime.date.today()
+        recent, older = today - datetime.timedelta(days=1), today - datetime.timedelta(days=10)
+        with patch.object(self.downloader, '_download_file', side_effect=published(None, bhavcopy)):
+            with self.assertRaisesRegex(self.module.DownloadFailedError, 'not published yet'):
+                self.downloader.download_gift_nifty(recent)
+            self.assertEqual(set(self.downloader.download_gift_nifty(older)['Symbol']), {'GIFTNIFTY_S1'})
+        with patch.object(self.downloader, '_download_file', side_effect=published(bhavcopy, bhavcopy)):
+            both = self.downloader.download_gift_nifty(recent)
+        self.assertEqual(both['Symbol'].value_counts().to_dict(), {'GIFTNIFTY': 2, 'GIFTNIFTY_S1': 2})
+        with patch.object(self.downloader, '_download_file', return_value=None):
+            self.assertIsNone(self.downloader.download_gift_nifty(recent))
+
+    def test_fii_dii_payload_gives_six_series_and_an_inconsistent_net_is_rejected(self):
+        payload = [{'buyValue': '15314.1', 'category': 'DII', 'date': '11-Dec-2026',
+                    'netValue': '1272.32', 'sellValue': '14041.78'},
+                   {'buyValue': '13120.61', 'category': 'FII/FPI', 'date': '11-Dec-2026',
+                    'netValue': '-444.45', 'sellValue': '13565.06'}]
+        frame = self.rules._parse_fii_dii(json.dumps(payload).encode())
+        values = dict(zip(frame['Symbol'], frame['Value']))
+        self.assertEqual(sorted(values), ['DIIBUY', 'DIINET', 'DIISELL', 'FIIBUY', 'FIINET', 'FIISELL'])
+        self.assertEqual(values['FIINET'], -444.45)
+        self.assertEqual(set(frame['Date']), {pd.Timestamp('2026-12-11')})
+        payload[1]['netValue'] = '444.45'
+        with self.assertRaisesRegex(self.module.DownloadFailedError, 'buy minus sell'):
+            self.rules._parse_fii_dii(json.dumps(payload).encode())
+
+    def test_holiday_refresh_replaces_only_the_segment_years_it_lists(self):
+        payload = {'CM': [{'tradingDate': '04-Mar-2026', 'weekDay': 'Wednesday', 'description': 'Holi'}],
+                   'FO': []}
+        fresh = self.rules._parse_nse_holidays(json.dumps(payload).encode())
+        self.assertEqual(fresh.to_dict('records'), [{'Date': DAY(2026, 3, 4), 'Symbol': 'CM',
+                                                     'Description': 'Holi', 'Weekday': 'Wednesday'}])
+        stored = pd.DataFrame({'Date': [DAY(2025, 12, 25), DAY(2026, 3, 3), DAY(2026, 3, 3)],
+                               'Symbol': ['CM', 'CM', 'FO'], 'Description': ['Christmas', 'Holi', 'Holi'],
+                               'Weekday': ''})
+        merged = self.rules._merge_holidays(stored, fresh)
+        self.assertEqual(list(zip(merged['Date'], merged['Symbol'])),
+                         [(DAY(2025, 12, 25), 'CM'), (DAY(2026, 3, 3), 'FO'), (DAY(2026, 3, 4), 'CM')])
+
+    def test_event_table_keeps_two_events_on_one_date_and_rejects_repeats(self):
+        path = self.root / 'events.csv'
+        header = 'Date,Event,Country,Description,Source\n'
+        path.write_text(header + '2022-05-04,RBI_MPC,IN,Off-cycle MPC resolution,https://rbi\n'
+                                 '2022-05-04,FOMC,US,Scheduled meeting May 3-4 statement,https://fed\n')
+        events = self.rules._read_macro_events(path)
+        self.assertEqual(events['Symbol'].tolist(), ['FOMC', 'RBI_MPC'])
+        # parquet_cleanup applies these rules to every Processed file.
+        self.assertEqual(len(self.rules._deduplicate(events)), 2)
+        path.write_text(header + '2022-05-04,FOMC,US,a,b\n2022-05-04,FOMC,US,c,d\n')
+        with self.assertRaisesRegex(ValueError, 'more than once'):
+            self.rules._read_macro_events(path)
+        path.write_text(header + '2022-05-04,ECB,EU,a,b\n')
+        with self.assertRaisesRegex(ValueError, 'unknown events'):
+            self.rules._read_macro_events(path)
+
+    def test_breadth_counts_eq_rows_once_per_equity_day(self):
+        raw, macro = self.root / 'Raw', self.root / 'Macro'
+        raw.mkdir()
+        macro.mkdir()
+        day = pd.DataFrame({'Date': DAY(2026, 12, 10), 'Symbol': list('ABCDEF'),
+                            'Series': ['EQ', 'EQ', 'EQ', 'EQ', 'BE', 'N1'],
+                            'Close': [11.0, 9.0, 10.0, 12.0, 11.0, 11.0],
+                            'Prev Close': [10.0, 10.0, 10.0, np.nan, 10.0, 10.0]})
+        day.to_parquet(raw / 'cm_20261210.parquet', index=False)
+        day.assign(Close=99.0).to_parquet(raw / 'cm_20261210 (1).parquet', index=False)
+        with patch.object(self.module, 'EQUITY_RAW', raw), patch.object(self.module, 'MACRO_PROCESSED', macro), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.downloader.update_market_breadth()
+            self.downloader.update_market_breadth()
+            self.assertIn('No new Equity days to count', output.getvalue())
+            (macro / 'NSEDEC.parquet').unlink()  # as if its write had failed
+            self.downloader.update_market_breadth()
+        stored = {symbol: pd.read_parquet(macro / f'{symbol}.parquet')['Value'].tolist()
+                  for symbol in self.module.BREADTH_SYMBOLS}
+        self.assertEqual(stored, {'NSEADV': [1], 'NSEDEC': [1], 'NSEUNCH': [1], 'NSEADR': [1.0]})
+
+    def test_latest_day_history_is_kept_when_the_stored_file_cannot_be_read(self):
+        payload = [{'buyValue': '10', 'category': 'FII/FPI', 'date': '11-Dec-2026',
+                    'netValue': '-5', 'sellValue': '15'}]
+        latest = self.rules._parse_fii_dii(json.dumps(payload).encode())
+        with patch.object(self.module, 'MACRO_PROCESSED', self.root), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.downloader._macro_write('FIINET', pd.DataFrame({
+                'Date': [DAY(2026, 12, 9), DAY(2026, 12, 10)], 'Value': [1.0, 2.0]}), None)
+            saved = (self.root / 'FIINET.parquet').read_bytes()
+            with patch.object(self.module.pd, 'read_parquet', side_effect=OSError('file locked')):
+                self.downloader._write_latest_rows(latest[latest['Symbol'] == 'FIINET'])
+        self.assertEqual((self.root / 'FIINET.parquet').read_bytes(), saved)
+        self.assertIn('stored data retained', output.getvalue())
+
+    def test_unreadable_event_calendar_copy_is_rewritten_from_the_csv(self):
+        table = self.root / 'events.csv'
+        table.write_text('Date,Event,Country,Description,Source\n2026-12-09,FOMC,US,a,b\n')
+        (self.root / self.module.MACRO_EVENTS_FILE).write_bytes(b'not parquet')
+        with patch.object(self.module, 'MACRO_EVENTS_CSV', table), \
+                patch.object(self.module, 'CALENDAR_PROCESSED', self.root), contextlib.redirect_stdout(io.StringIO()):
+            self.downloader.update_macro_events()
+        self.assertEqual(pd.read_parquet(self.root / self.module.MACRO_EVENTS_FILE)['Symbol'].tolist(), ['FOMC'])
+
+    def test_sector_ratio_reads_the_nse_index_close_missing_from_macro(self):
+        macro, indices = self.root / 'Macro', self.root / 'Indices'
+        macro.mkdir()
+        indices.mkdir()
+        pd.DataFrame({'Date': [DAY(2026, 12, 9), DAY(2026, 12, 10)], 'Symbol': 'NIFTY',
+                      'Close': [25000.0, 26000.0]}).to_parquet(indices / 'NIFTY.parquet', index=False)
+        with patch.object(self.module, 'MACRO_PROCESSED', macro), \
+                patch.object(self.module, 'INDICES_PROCESSED', indices), contextlib.redirect_stdout(io.StringIO()):
+            self.downloader._macro_write('NIFTYIT', pd.DataFrame({
+                'Date': [DAY(2026, 12, 10)], 'Value': [52000.0], 'Frequency': 'Daily'}), None)
+            self.downloader.update_macro_ratios([('NIFTYIT_NIFTY', 'NIFTYIT', 'NIFTY', 'IT / NIFTY')], 'Sector')
+        stored = pd.read_parquet(macro / 'NIFTYIT_NIFTY.parquet')
+        self.assertEqual(stored[['Date', 'Value']].values.tolist(), [[DAY(2026, 12, 10), 2.0]])
+
+    def test_live_gift_nifty_quotes_keep_every_quote_time(self):
+        def quote(stamp, price):
+            return self.rules._parse_gift_nifty_quote(json.dumps({'giftnifty': {
+                'TIMESTMP': stamp, 'EXPIRYDATE': '29-Dec-2026', 'LASTPRICE': price, 'DAYCHANGE': 1,
+                'PERCHANGE': 0.1, 'CONTRACTSTRADED': 10}}).encode())
+        quotes = [quote('12-Dec-2026 08:45', 26100), quote('12-Dec-2026 15:15', 26200),
+                  quote('12-Dec-2026 15:15', 26200)]
+        with patch.object(self.module, 'GIFTNIFTY_LIVE', self.root), contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(self.downloader, 'download_gift_nifty_quote', side_effect=quotes):
+            for _ in quotes:
+                self.downloader.update_gift_nifty_quote()
+        stored = pd.read_parquet(self.root / self.module.GIFTNIFTY_QUOTES_FILE)
+        self.assertEqual(stored['Last Price'].tolist(), [26100.0, 26200.0])
+        self.assertEqual(set(stored['Date']), {DAY(2026, 12, 12)})
+
+    def test_fbil_keeps_the_selected_benchmark_and_its_latest_fixing(self):
+        rows = [{'processRunDate': '2026-12-04 00:00:00', 'subProdName': 'INR / 1 USD',
+                 'displayTime': '2026-12-04 13:00:00', 'rate': 93.0431},
+                {'processRunDate': '2026-12-04 00:00:00', 'subProdName': 'INR / 1 EUR',
+                 'displayTime': '2026-12-04 13:00:00', 'rate': 108.1},
+                {'processRunDate': '2026-12-03 00:00:00', 'subProdName': 'INR / 1 USD',
+                 'displayTime': '2026-12-03 15:00:00', 'rate': 92.9},
+                {'processRunDate': '2026-12-03 00:00:00', 'subProdName': 'INR / 1 USD',
+                 'displayTime': '2026-12-03 13:00:00', 'rate': 92.5},
+                {'processRunDate': '2021-02-01 00:00:00', 'subProdName': 'INR/1 USD',
+                 'displayTime': '2021-02-01 13:00:00', 'rate': 73.0}]
+        frame = self.downloader._fbil_frame(rows, 'USDINRREF', 'refrates', 'subProdName', 'INR / 1 USD',
+                                            'FBIL USD/INR Reference Rate', 'INR per USD')
+        self.assertEqual(frame[['Date', 'Value']].values.tolist(),
+                         [[DAY(2021, 2, 1), 73.0], [DAY(2026, 12, 3), 92.9], [DAY(2026, 12, 4), 93.0431]])
+
+    def test_repo_rate_stamps_rbi_days_and_bis_restarts_from_its_own_rows(self):
+        page = ('<table><tr><th> Policy Repo Rate </th><td> : 6.00% </td></tr>'
+                '<tr><th> Bank Rate </th><td> : 6.25% </td></tr></table>').encode()
+        self.assertEqual(self.rules._parse_rbi_rate(page, 'Policy Repo Rate'), 6.0)
+        today, day = datetime.date.today(), datetime.timedelta(days=1)
+        bis_last = today - 60 * day
+        with patch.object(self.module, 'MACRO_PROCESSED', self.root), contextlib.redirect_stdout(io.StringIO()):
+            stored = self.downloader._macro_write('INREPO', pd.DataFrame({
+                'Date': [bis_last, today - day], 'Value': [5.5, 6.0], 'Source': ['BIS', 'RBI']}), None)
+            with patch.object(self.downloader, 'download_bis_series',
+                              return_value=pd.DataFrame({'Date': [bis_last + day], 'Value': [5.5]})) as bis, \
+                    patch.object(self.downloader, 'download_rbi_rate', return_value=6.0):
+                self.downloader.update_bis_series()
+        self.assertEqual(bis.call_args.args[1], bis_last - 10 * day)
+        stored = pd.read_parquet(self.root / 'INREPO.parquet')
+        self.assertEqual(stored[['Date', 'Source', 'Value']].values.tolist(),
+                         [[bis_last, 'BIS', 5.5], [bis_last + day, 'BIS', 5.5],
+                          [today - day, 'RBI', 6.0], [today, 'RBI', 6.0]])
+
+    def test_ccil_ten_year_yield_is_the_central_government_benchmark(self):
+        page = ('<table id="dtTable"><tr><th>Date</th></tr>'
+                '<tr><td>2026-12-11 00:00:00.0</td><td>9Y-10Y</td><td>7.10% MAHARASHTRA SGS 2036</td><td>7.5</td></tr>'
+                '<tr><td>2026-12-11 00:00:00.0</td><td>9Y-10Y</td><td>6.94% GS 2036</td><td>7.2184</td></tr>'
+                '</table>').encode()
+        frame = self.rules._parse_ccil_10y(page)
+        self.assertEqual(frame[['Date', 'Symbol', 'Value']].values.tolist(),
+                         [[pd.Timestamp('2026-12-11'), 'IN10Y', 7.2184]])
+        self.assertIn('6.94% GS 2036', frame['Description'].iloc[0])
+
+
 if __name__ == '__main__':
     unittest.main()

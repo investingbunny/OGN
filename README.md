@@ -40,6 +40,7 @@ online-only files; JSON and `--timing` rewrite copies go to the temp folder.
 | [japan_macro.py](japan_macro.py) | Japan macro/carry-trade registry and downloads. |
 | [schiller_macro.py](schiller_macro.py) | US-only Shiller/Multpl valuations. |
 | [nifty_macro.py](nifty_macro.py) | Indian-only NIFTY valuations/CAPE estimate. |
+| [macro_event_calendar.csv](macro_event_calendar.csv) | FOMC, US CPI and RBI policy dates for the Pillar 6 event calendar; extend yearly. |
 | [option_overlay.py](option_overlay.py) | CE/PE IV selection, Black-76 and smile diagnostics. |
 | [live_option_chain.py](live_option_chain.py) | 5paisa login and real-time option-chain snapshots for `--live`. |
 | [diagnose_store.py](diagnose_store.py) | Read-only store diagnostics. |
@@ -461,6 +462,9 @@ Processed path: `MarketData_Parquet\<directory>\Processed`; raw day prefixes:
 | Corporate Bonds | `cb` | `CorporateBonds` |
 | Delivery Positions | `del` | `DeliveryPositions` |
 | WDM Daily | `wdm` | `WDM` |
+| Participant OI | `poi` | `ParticipantOI` |
+| GIFT Nifty | `gift` | `GiftNifty` |
+| Calendar | - | `Calendar` |
 | Macro | - | `Macro` |
 
 - Cash/F&O uses UDiFF from 1 January 2024 (legacy overlap through 5 July). Stored days are not
@@ -641,6 +645,113 @@ Portals: [IIM](https://www.iima.ac.in/),
 [RBI DBIE](https://data.rbi.org.in/#/dbie/dataquery_enhanced), [BSE](https://www.bseindia.com/).
 1999/2004-present are expectations, not guaranteed coverage; NSE backfills from 2010.
 No unverified IIM/RBI/index-P/S export is claimed.
+
+</details>
+
+## Market-Regime Pillars
+
+Normal downloads refresh six pillars of regime inputs; existing series that already covered a pillar
+were left as they are. Pillar FRED/Yahoo entries sit under pillar headings in `FRED_SERIES` and
+`YAHOO_SERIES`; the rest are `FBIL_SERIES`, `BIS_SERIES`, `SECTOR_RATIOS`, `BREADTH_SERIES` and
+the `poi`/`gift` categories. Comment out an entry to skip it. Macro-schema symbols load with
+`OGN.load_macro(symbol)` and chart like other Macro symbols; the rest load with
+`load_participant_oi`, `load_gift_nifty`, `load_gift_nifty_quotes` and `load_calendar`.
+
+<details>
+<summary>Sources, history and limits per pillar</summary>
+
+**Latest-day sources** (FII/DII, `IN10Y`, GIFT Nifty quotes, NSE holidays) store what the source
+shows when the downloader runs: their history starts with your first run, and a day no run sees
+stays missing. A stored file of theirs that cannot be read (e.g. an online-only file that fails to
+download) is left untouched and reported, never rebuilt from the latest day alone. The first normal
+run backfills about 3,700 participant-OI days and 870 GIFT Nifty days, and reads every stored Equity
+raw day once for breadth (online-only files download once).
+
+### Pillar 1: Participant Positioning & Institutional Flows
+
+| Data | Stored as | Source / history |
+|---|---|---|
+| F&O participant-wise open interest, contracts | `ParticipantOI\Processed\` `Client`, `DII`, `FII`, `Pro`, `TOTAL` | NSE archive `fao_participant_oi_DDMMYYYY.csv`, 2 Jan 2012 onward |
+| FII/FPI and DII cash activity, Rs crore | `FIIBUY`, `FIISELL`, `FIINET`, `DIIBUY`, `DIISELL`, `DIINET` | NSE `api/fiidiiTradeReact` (NSE, BSE and MSEI combined), latest day only |
+
+Open interest: long/short index and stock futures, index and stock call/put options, totals. A file
+titled with another date is not stored. FII/DII days are rejected when net is not buy minus sell.
+
+### Pillar 2: Currency & Domestic Liquidity
+
+| Symbol | Source | Frequency / history |
+|---|---|---|
+| `USDINR` (existing) | FRED `DEXINUS`, New York noon rate | Daily, updated weekly |
+| `USDINRSPOT` | Yahoo `INR=X` | Daily, 2003 onward |
+| `USDINRREF` | FBIL USD/INR reference rate | Daily, July 2018 onward |
+| `DXY` | Yahoo `DX-Y.NYB`, ICE US Dollar Index | Daily, 1971 onward |
+| `INMIBOR` | FBIL overnight MIBOR | Daily, July 2015 onward |
+| `INTBILL3M`, `INTBILL6M`, `INTBILL12M` | FBIL Treasury Bill benchmark yields | Daily, August 2017 onward |
+| `INREPO` | BIS `WS_CBPOL/D.IN`, RBI policy repo rate; days BIS has not published carry the rate on RBI's home page that day (`Source` RBI) | Daily; BIS lags RBI by weeks |
+| `IN10Y` | CCIL tenor-wise indicative yields, 9Y-10Y central G-Sec | Latest day only; benchmark bond in `Description` |
+| `IN10YM` | FRED/OECD `INDIRLTLT01STM` | Monthly, December 2011 onward |
+
+FBIL's public API ran a week behind at verification (on 11 Dec 2026 its latest day was 4 Dec); the
+10-day refresh overlap picks each day up once FBIL releases it. RBI DBIE offers no machine-readable
+feed this pipeline can use, so BIS supplies the repo-rate history; BIS replaces each RBI-stamped day
+once it publishes it, and its refresh restarts from its own latest day. `INPOLRATE` (IMF) ended July 2022.
+
+### Pillar 3: Global Equity & Overnight Spillover
+
+| Symbol / file | Source |
+|---|---|
+| `SPX`, `NASDAQ`, `NDX`, `RUT` | Yahoo `^GSPC`, `^IXIC`, `^NDX`, `^RUT` |
+| `ESFUT`, `NQFUT` | Yahoo `ES=F`, `NQ=F`, continuous front month (rolls cause small jumps) |
+| `NIKKEI`, `HANGSENG`, `KOSPI` | Yahoo `^N225`, `^HSI`, `^KS11` |
+| `INDIAVIX`, `VIX` | Yahoo `^INDIAVIX`, `^VIX` |
+| `GiftNifty\Processed\GIFTNIFTY.parquet` | NSE IX `G_T1_Bhavcopy_FO_DDMMYY.CSV`: full trading day; close and settlement at 2:45 AM IST next day |
+| `GiftNifty\Processed\GIFTNIFTY_S1.parquet` | NSE IX `G_T_Bhavcopy_FO_DDMMYY.CSV`: session 1 only, 6:30 AM-3:40 PM IST |
+| `GiftNifty\Live\GIFTNIFTY_QUOTES.parquet` | NSE `api/marketStatus` GIFT Nifty quote, one row per quote time (IST) |
+
+Yahoo dates are each exchange's local trading date; a partial current-day bar is replaced by later
+runs. GIFT Nifty history starts 3 July 2023, one row per contract expiry; untraded contracts show zero
+open/high/low and no close; `Value` is US dollars. A day with only the session-1 file is retried for
+`GIFTNIFTY_PUBLISH_GRACE_DAYS` (4) days before session 1 is stored alone. Avoid look-ahead: a date's
+`GIFTNIFTY` close comes after that date's NSE close, so it cues the next NSE session. Live quotes sit
+outside `Processed` so `parquet_cleanup.py` keeps every quote of a day. 5paisa, the `--live` broker,
+has no NSE IX feed, so the NSE-published quote is used.
+
+### Pillar 4: Commodities
+
+| Symbol | Source |
+|---|---|
+| `WTI` (existing) | FRED `DCOILWTICO` |
+| `BRENT` | FRED `DCOILBRENTEU`, daily, 1987 onward |
+| `COPPER` | FRED `PCOPPUSDM`, IMF monthly average, USD per metric ton, 1992 onward |
+| `BRENTFUT`, `WTIFUT`, `GOLDFUT`, `COPPERFUT` | Yahoo `BZ=F`, `CL=F`, `GC=F`, `HG=F`, continuous front month |
+
+MCX broker feeds are not added.
+
+### Pillar 5: Global Rates & Credit Stress
+
+Already downloaded, nothing added: `US10Y` (`DGS10`), `US02Y` (`DGS2`), `T10Y2Y`, `USHYOAS`
+(`BAMLH0A0HYM2`).
+
+### Pillar 6: Calendar, Events & Breadth
+
+| Data | Stored as | Source |
+|---|---|---|
+| NSE trading holidays | `Calendar\Processed\NSE_HOLIDAYS.parquet`, `Symbol` = segment (CM, FO, ...) | NSE `api/holiday-master?type=trading`, current year only |
+| FOMC, US CPI and RBI policy dates | `Calendar\Processed\MACRO_EVENTS.parquet`, `Symbol` = event | [macro_event_calendar.csv](macro_event_calendar.csv), maintained by hand |
+| Advances, declines, unchanged, A/D ratio | `NSEADV`, `NSEDEC`, `NSEUNCH`, `NSEADR` | Stored Equity bhavcopy days: `EQ` rows, Close vs Prev Close |
+| NIFTY IT | `NIFTYIT` | Yahoo `^CNXIT`, 2007 onward (NSE index files keep five broad indices) |
+| Sector ratios | `BANKNIFTY_NIFTY`, `NIFTYIT_NIFTY` | Closes from `Indices\Processed` and `NIFTYIT` |
+
+- Expiry dates for days-to-expiry are already in the Derivatives `Expiry` column; nothing new is downloaded.
+- Each holiday refresh replaces the segment-years NSE lists, so a cancelled holiday disappears.
+- `EQ` also lists ETFs. Changing `BREADTH_SERIES` requires deleting `NSEADV`, `NSEDEC`, `NSEUNCH` and `NSEADR` so they are recounted.
+- Event `Date` is the announcement date in the institution's time zone. FOMC statements and CPI releases land after NSE's close and so affect the next session; RBI decisions usually land during NSE hours.
+- Event coverage: FOMC from 2010 to the Fed's tentative January 2028 meeting, including unscheduled statements. The October 2027 strategy meeting is excluded because it makes no decision.
+- US CPI covers January 2010 to the December 2027 release. BLS cancelled the October 2025 CPI, so it has no row.
+- RBI: `RBI_POLICY` covers pre-MPC reviews from January 2010, including unscheduled repo/CRR moves and the 2013 MSF/LAF actions. `RBI_MPC` covers every MPC resolution from October 2016, including off-cycle ones, up to the scheduled 5 February 2027 meeting. RBI's FY2027-28 calendar was not yet published.
+- Each row's `Source` is the official page its date was checked against.
+- Columns: `Date,Event,Country,Description,Source`; `Event` is `FOMC`, `US_CPI`, `RBI_MPC` or `RBI_POLICY` (pre-MPC).
+- A run warns when `FOMC`, `US_CPI` or `RBI_MPC` dates end within 60 days; add newly published schedules then.
 
 </details>
 

@@ -43,6 +43,10 @@ PERATIO_PROCESSED        = DATA_ROOT / "PERatio" / "Processed"
 CORPBONDS_PROCESSED      = DATA_ROOT / "CorporateBonds" / "Processed"
 DELIVERY_PROCESSED       = DATA_ROOT / "DeliveryPositions" / "Processed"
 WDM_PROCESSED            = DATA_ROOT / "WDM" / "Processed"
+PARTICIPANTOI_PROCESSED  = DATA_ROOT / "ParticipantOI" / "Processed"
+GIFTNIFTY_PROCESSED      = DATA_ROOT / "GiftNifty" / "Processed"
+GIFTNIFTY_LIVE           = DATA_ROOT / "GiftNifty" / "Live"
+CALENDAR_PROCESSED       = DATA_ROOT / "Calendar" / "Processed"
 MACRO_PROCESSED          = DATA_ROOT / "Macro" / "Processed"
 
 # NSE's F&O bhavcopy switched to the UDiFF layout in January 2024. Its
@@ -665,6 +669,47 @@ def list_macro_symbols() -> list:
 
 
 # ---------------------------------------------------------------------------
+# Market-regime pillars (pillar Macro series load with load_macro)
+# ---------------------------------------------------------------------------
+
+def load_participant_oi(participant: str = 'FII', start: str = None,
+                        end: str = None) -> pd.DataFrame:
+    """NSE F&O open interest in contracts for Client, DII, FII, Pro or TOTAL.
+
+    Columns: Date, Symbol, Future Index/Stock Long and Short, Option Index/Stock
+    Call/Put Long and Short, Total Long Contracts, Total Short Contracts
+    """
+    df = _load_parquet(PARTICIPANTOI_PROCESSED, participant)
+    return _filter_dates(df, start, end)
+
+
+def load_gift_nifty(symbol: str = 'GIFTNIFTY', start: str = None,
+                    end: str = None) -> pd.DataFrame:
+    """GIFT Nifty futures from the NSE IX bhavcopy, one row per date and expiry.
+
+    GIFTNIFTY is the full trading day: its Close and Settle Price come at 2:45 AM
+    IST on the next calendar day, so pair a date's row with NSE's following
+    session. GIFTNIFTY_S1 is session 1 only (6:30 AM-3:40 PM IST).
+    """
+    df = _load_parquet(GIFTNIFTY_PROCESSED, symbol)
+    return _filter_dates(df, start, end)
+
+
+def load_gift_nifty_quotes(start: str = None, end: str = None) -> pd.DataFrame:
+    """GIFT Nifty quotes captured by each download run, one row per quote time (IST)."""
+    df = _load_parquet(GIFTNIFTY_LIVE, 'GIFTNIFTY_QUOTES')
+    return _filter_dates(df, start, end)
+
+
+def load_calendar(name: str = 'MACRO_EVENTS', start: str = None,
+                  end: str = None) -> pd.DataFrame:
+    """MACRO_EVENTS (Symbol: FOMC, US_CPI, RBI_MPC, RBI_POLICY) or NSE_HOLIDAYS
+    (Symbol: NSE segment such as CM or FO)."""
+    df = _load_parquet(CALENDAR_PROCESSED, name)
+    return _filter_dates(df, start, end)
+
+
+# ---------------------------------------------------------------------------
 # Multi-symbol convenience loaders
 # ---------------------------------------------------------------------------
 
@@ -810,6 +855,9 @@ def data_summary() -> pd.DataFrame:
         'Corporate Bonds':    CORPBONDS_PROCESSED,
         'Delivery Positions': DELIVERY_PROCESSED,
         'WDM Daily':          WDM_PROCESSED,
+        'Participant OI':     PARTICIPANTOI_PROCESSED,
+        'GIFT Nifty':         GIFTNIFTY_PROCESSED,
+        'Calendar':           CALENDAR_PROCESSED,
         'Macro (FRED)':        MACRO_PROCESSED,
     }
     rows = []

@@ -40,6 +40,7 @@ CATEGORIES = {
     'Equity': 'cm', 'Derivatives': 'fo', 'Indices': 'idx', 'ShortSelling': 'ss',
     'Volatility': 'vol', 'MarketActivity': 'ma', 'PriceBand': 'pb', 'PERatio': 'pe',
     'CorporateBonds': 'cb', 'DeliveryPositions': 'del', 'WDM': 'wdm',
+    'ParticipantOI': 'poi', 'GiftNifty': 'gift',
 }
 # Windows attributes OneDrive sets on cloud placeholders and pinned files.
 RECALL_ON_DATA_ACCESS = 0x400000

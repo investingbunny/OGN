@@ -2,10 +2,12 @@
 """
 Modernized NSE Market Data Downloader
 Created on Feb 21, 2026
-Author: Jules (Modernized from original OGN v2.0)
+Author: Hariram (Modernized from original OGN v2.0)
 
 This script downloads Equity (CM), Derivatives (FO), and Indices data from the NSE website.
 It supports both legacy archive formats and the new UDiFF format (from January 2024).
+It also refreshes macro and market-regime pillar sources (FRED, Yahoo Finance, FBIL, BIS,
+CCIL, NSE IX and NSE's FII/DII, holiday and participant open-interest reports).
 Data is stored in Parquet format for optimal space and performance.
 """
 
@@ -32,6 +34,7 @@ import pyarrow.parquet as pq
 import japan_macro
 import nifty_macro
 import schiller_macro
+from bs4 import BeautifulSoup
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -93,6 +96,14 @@ DELIVERY_RAW = DATA_ROOT / "DeliveryPositions" / "Raw"
 DELIVERY_PROCESSED = DATA_ROOT / "DeliveryPositions" / "Processed"
 WDM_RAW = DATA_ROOT / "WDM" / "Raw"
 WDM_PROCESSED = DATA_ROOT / "WDM" / "Processed"
+PARTICIPANTOI_RAW = DATA_ROOT / "ParticipantOI" / "Raw"
+PARTICIPANTOI_PROCESSED = DATA_ROOT / "ParticipantOI" / "Processed"
+GIFTNIFTY_RAW = DATA_ROOT / "GiftNifty" / "Raw"
+GIFTNIFTY_PROCESSED = DATA_ROOT / "GiftNifty" / "Processed"
+# Timestamped quotes stay outside Processed: parquet_cleanup keys every Processed
+# file by date, which would keep only one quote per day.
+GIFTNIFTY_LIVE = DATA_ROOT / "GiftNifty" / "Live"
+CALENDAR_PROCESSED = DATA_ROOT / "Calendar" / "Processed"
 MACRO_PROCESSED = DATA_ROOT / "Macro" / "Processed"
 # One-time data-store repairs already applied (see _migrate_data_store).
 MIGRATIONS_FILE = DATA_ROOT / ".migrations.json"
@@ -144,6 +155,14 @@ FRED_SERIES = [
     ("INTRADEBAL", "XTNTVA01INM667S", "India Merchandise Trade Balance (Monthly)", "USD"),
     ("INCPI", "INDCPIALLMINMEI", "India Consumer Price Index: All Items (Monthly)", "Index 2015=100"),
     ("INPOLRATE", "INTDSRINM193N", "India Central Bank Policy/Discount Rate (Monthly)", "Percent"),
+    # --- Market-regime pillars (README "Market-Regime Pillars") ---
+    # Pillar 2, currency & domestic liquidity: USDINR is above; the daily 10-year yield
+    # is CCIL's (IN10Y), this monthly OECD series is its backfill.
+    ("IN10YM", "INDIRLTLT01STM", "India 10-Year Government Bond Yield (Monthly)", "Percent"),
+    # Pillar 4, commodities: WTI is above.
+    ("BRENT", "DCOILBRENTEU", "Crude Oil Prices: Brent - Europe", "USD per Barrel"),
+    ("COPPER", "PCOPPUSDM", "Global Price of Copper (Monthly)", "USD per Metric Ton"),
+    # Pillar 5, global rates & credit stress: US02Y, US10Y, T10Y2Y and USHYOAS above.
 ]
 
 FRED_SERIES_METADATA = {
@@ -219,6 +238,16 @@ FRED_SERIES_METADATA = {
         "banks, steering liquidity, credit conditions and systemic borrowing costs. "
         "The IMF stopped updating this series after July 2022.",
     ),
+    "INDIRLTLT01STM": (
+        "Monthly",
+        "OECD monthly average yield on India's 10-year central government bonds, from "
+        "December 2011. The daily CCIL benchmark yield is stored as IN10Y.",
+    ),
+    "PCOPPUSDM": (
+        "Monthly",
+        "IMF global copper price, monthly average; a proxy for industrial demand and the "
+        "global growth cycle. Daily COMEX copper futures are stored as COPPERFUT.",
+    ),
 }
 
 # Comment out any line below to skip that World Bank series.
@@ -249,13 +278,158 @@ WORLDBANK_SERIES_METADATA = {
 YAHOO_SERIES = [
     ("GLD", "GLD", "SPDR Gold Shares ETF", "USD"),
     ("SLV", "SLV", "iShares Silver Trust ETF", "USD"),
+    # --- Market-regime pillars (README "Market-Regime Pillars") ---
+    # Pillar 2: Currency & domestic liquidity
+    ("USDINRSPOT", "INR=X", "USD/INR Spot Exchange Rate", "INR per USD"),
+    ("DXY", "DX-Y.NYB", "ICE US Dollar Index", "Index (March 1973=100)"),
+    # Pillar 3: Global equity & overnight spillover
+    ("SPX", "^GSPC", "S&P 500 Index", "Index points"),
+    ("NASDAQ", "^IXIC", "Nasdaq Composite Index", "Index points"),
+    ("NDX", "^NDX", "Nasdaq-100 Index", "Index points"),
+    ("RUT", "^RUT", "Russell 2000 Index", "Index points"),
+    ("ESFUT", "ES=F", "E-mini S&P 500 Futures (Front Month)", "Index points"),
+    ("NQFUT", "NQ=F", "E-mini Nasdaq-100 Futures (Front Month)", "Index points"),
+    ("NIKKEI", "^N225", "Nikkei 225 Index", "Index points"),
+    ("HANGSENG", "^HSI", "Hang Seng Index", "Index points"),
+    ("KOSPI", "^KS11", "KOSPI Composite Index", "Index points"),
+    ("INDIAVIX", "^INDIAVIX", "India VIX", "Index"),
+    ("VIX", "^VIX", "CBOE Volatility Index", "Index"),
+    # Pillar 4: Commodities
+    ("BRENTFUT", "BZ=F", "Brent Crude Oil Futures (Front Month)", "USD per Barrel"),
+    ("WTIFUT", "CL=F", "WTI Crude Oil Futures (Front Month)", "USD per Barrel"),
+    ("GOLDFUT", "GC=F", "COMEX Gold Futures (Front Month)", "USD per Troy Ounce"),
+    ("COPPERFUT", "HG=F", "COMEX Copper Futures (Front Month)", "USD per Pound"),
+    # Pillar 6: Sector ratio input; the NSE index files do not keep NIFTY IT.
+    ("NIFTYIT", "^CNXIT", "NIFTY IT Index", "Index points"),
 ]
+
+YAHOO_SERIES_DESCRIPTIONS = {
+    "INR=X": "Daily USD/INR spot close. Timelier than USDINR, FRED's weekly-updated "
+             "New York noon rate; the official FBIL reference rate is USDINRREF.",
+    "DX-Y.NYB": "The dollar against six major currencies. A stronger dollar tends to "
+                "coincide with foreign portfolio outflows from emerging markets.",
+    "^GSPC": "S&P 500 close; the main overnight cue for Indian equities.",
+    "^IXIC": "Nasdaq Composite close; technology-heavy US benchmark.",
+    "^NDX": "Nasdaq-100 close: the largest non-financial Nasdaq stocks.",
+    "^RUT": "Russell 2000 close: US small caps, a gauge of risk appetite.",
+    "ES=F": "Continuous front-month CME E-mini S&P 500 futures. Trades nearly round the "
+            "clock, so it moves after the cash close; contract rolls can cause small jumps.",
+    "NQ=F": "Continuous front-month CME E-mini Nasdaq-100 futures. Trades nearly round "
+            "the clock; contract rolls can cause small jumps.",
+    "^N225": "Nikkei 225 close; Asian session peer that trades before and during NSE hours.",
+    "^HSI": "Hang Seng Index close; Asian session peer and China-risk gauge.",
+    "^KS11": "KOSPI Composite close; Asian session peer, sensitive to global tech demand.",
+    "^INDIAVIX": "NSE's expected 30-day NIFTY volatility, derived from NIFTY option prices.",
+    "^VIX": "CBOE expected 30-day S&P 500 volatility, derived from S&P 500 option prices; "
+            "a global risk-off gauge.",
+    "BZ=F": "Continuous front-month ICE Brent crude futures; BRENT is FRED's Europe spot "
+            "price. India imports most of its crude, so oil weighs on the rupee.",
+    "CL=F": "Continuous front-month NYMEX WTI crude futures; WTI is FRED's Cushing spot price.",
+    "GC=F": "Continuous front-month COMEX gold futures; a safe-haven gauge.",
+    "HG=F": "Continuous front-month COMEX copper futures; COPPER is the IMF monthly average.",
+    "^CNXIT": "NIFTY IT index close. Input to the NIFTYIT_NIFTY sector ratio; NSE's own "
+              "index files here keep only the five broad indices.",
+}
 
 # Ratios derived from series already stored in Macro/Processed.
 # Format: (stored symbol, numerator symbol, denominator symbol, display name)
 MACRO_RATIOS = [
     ("GLD_SLV", "GLD", "SLV", "SPDR Gold Shares / iShares Silver Trust Price Ratio"),
 ]
+
+# Pillar 6: sector ratios, computed after the NSE downloads. An input missing from
+# Macro/Processed is read from the Close column of Indices/Processed.
+# Format: (stored symbol, numerator symbol, denominator symbol, display name)
+SECTOR_RATIOS = [
+    ("BANKNIFTY_NIFTY", "BANKNIFTY", "NIFTY", "NIFTY Bank / NIFTY 50 Close Ratio"),
+    ("NIFTYIT_NIFTY", "NIFTYIT", "NIFTY", "NIFTY IT / NIFTY 50 Close Ratio"),
+]
+
+# Pillar 2: FBIL (Financial Benchmarks India) benchmarks, read from the public JSON API
+# behind fbil.org.in. Comment out any line below to skip that benchmark.
+# Format: (stored symbol, FBIL product, row field to match or None, value, display name, unit)
+FBIL_API_URL = "https://www.fbil.org.in/wasdm"
+FBIL_HISTORY_START = datetime.date(2015, 1, 1)  # The API's earliest data, overnight MIBOR, starts 22 July 2015
+FBIL_SERIES = [
+    ("USDINRREF", "refrates", "subProdName", "INR / 1 USD", "FBIL USD/INR Reference Rate", "INR per USD"),
+    ("INMIBOR", "ovnmibor", None, None, "FBIL Overnight MIBOR", "Percent"),
+    ("INTBILL3M", "tbill", "tenorName", "3 Months", "FBIL 3-Month Treasury Bill Benchmark Yield", "Percent"),
+    ("INTBILL6M", "tbill", "tenorName", "6 Months", "FBIL 6-Month Treasury Bill Benchmark Yield", "Percent"),
+    ("INTBILL12M", "tbill", "tenorName", "12 Months", "FBIL 12-Month Treasury Bill Benchmark Yield", "Percent"),
+]
+FBIL_SERIES_DESCRIPTIONS = {
+    "USDINRREF": "Official USD/INR reference rate published by FBIL on Indian business days, "
+                 "from July 2018.",
+    "INMIBOR": "FBIL Overnight MIBOR, the interbank call-money benchmark, from July 2015. "
+               "Before weekends and holidays the overnight tenor spans several days.",
+    "INTBILL3M": "FBIL benchmark yield for 3-month (91-day) Treasury Bills, from August 2017.",
+    "INTBILL6M": "FBIL benchmark yield for 6-month (182-day) Treasury Bills, from August 2017.",
+    "INTBILL12M": "FBIL benchmark yield for 12-month (364-day) Treasury Bills, from August 2017.",
+}
+
+# Pillar 2: RBI policy repo rate from the BIS central bank policy rate database
+# (parsed by japan_macro.parse_bis_csv). BIS publishes weeks late, so each run also stores
+# the rate RBI's home page lists under 'rbi_label' for the run date (Source RBI) until BIS
+# covers that day.
+RBI_HOME_URL = "https://www.rbi.org.in/"
+BIS_SERIES = [
+    {
+        'symbol': 'INREPO', 'series': 'WS_CBPOL/D.IN', 'name': 'RBI Policy Repo Rate',
+        'unit': 'Percent', 'frequency': 'Daily', 'rbi_label': 'Policy Repo Rate',
+        'dimensions': {'FREQ': 'D', 'REF_AREA': 'IN'}, 'unit_code': '368', 'unit_mult': 0,
+        'description': "RBI policy repo rate as published daily by BIS. Changes on RBI "
+                       "policy decision dates; BIS updates with a lag of several weeks.",
+    },
+]
+
+# Latest-day sources: each run stores what the source shows now, so history starts
+# with the first run and a day missed by every run stays missing.
+# Pillar 1: FII/FPI and DII cash-market activity (NSE, BSE and MSEI combined, Rs crore).
+NSE_FIIDII_URL = f"{BASE_URL}/api/fiidiiTradeReact"
+NSE_FIIDII_PAGE = f"{BASE_URL}/reports/fii-dii"
+FIIDII_DESCRIPTION = ("Cash-market trading by FII/FPIs and DIIs on NSE, BSE and MSEI combined, "
+                      "as NSE publishes it after the close. NSE shows only the latest day, so "
+                      "history starts with the first run.")
+# Pillar 2: CCIL tenor-wise indicative yields; IN10Y keeps the 9Y-10Y central G-Sec.
+CCIL_YIELDS_URL = "https://www.ccilindia.com/tenorwise-indicative-yields"
+CCIL_10Y_BUCKET = "9Y-10Y"
+# Pillar 3: GIFT Nifty quote from NSE's market-status feed (the NSE home-page ticker).
+NSE_MARKET_STATUS_URL = f"{BASE_URL}/api/marketStatus"
+GIFTNIFTY_QUOTES_FILE = "GIFTNIFTY_QUOTES.parquet"
+
+# Pillar 3: GIFT Nifty daily history from the NSE IX futures bhavcopy (GIFT Nifty is NSE
+# IX's NIFTY 50 future). G_T1 is the full trading day, whose close and settlement come at
+# 2:45 AM IST the next morning; G_T covers session 1 only (6:30 AM-3:40 PM IST).
+NSEIX_REPORT_URL = "https://www.nseix.com/api/content/daily_report"
+NSEIX_REPORTS_PAGE = "https://www.nseix.com/markets/reports"
+GIFTNIFTY_START_DATE = datetime.date(2023, 7, 3)  # First GIFT Nifty session on NSE IX
+# A missing full-day file is awaited this many days, then the session-1 rows are kept.
+GIFTNIFTY_PUBLISH_GRACE_DAYS = 4
+GIFTNIFTY_CONTRACT = re.compile(r'^FUTIDXNIFTY(?P<expiry>\d{2}-[A-Z]{3}-\d{4})$')
+
+# Pillar 1: NSE F&O participant-wise open interest (contracts by Client, DII, FII and Pro).
+PARTICIPANT_OI_START_DATE = datetime.date(2012, 1, 1)  # NSE archives start on 2 January 2012
+PARTICIPANT_NAMES = {'CLIENT': 'Client', 'DII': 'DII', 'FII': 'FII', 'PRO': 'Pro', 'TOTAL': 'TOTAL'}
+
+# Earliest day each per-day category is requested; others start at DEFAULT_START_DATE.
+CATEGORY_START_DATES = {'poi': PARTICIPANT_OI_START_DATE, 'gift': GIFTNIFTY_START_DATE}
+
+# Pillar 6: NSE trading holidays (current year only; NSE's API has no history).
+NSE_HOLIDAYS_URL = f"{BASE_URL}/api/holiday-master?type=trading"
+NSE_HOLIDAYS_PAGE = f"{BASE_URL}/resources/exchange-communication-holidays"
+NSE_HOLIDAYS_FILE = "NSE_HOLIDAYS.parquet"
+# Pillar 6: FOMC, US CPI and RBI policy dates, kept by hand in the CSV beside this script.
+MACRO_EVENTS_CSV = Path(__file__).resolve().with_name("macro_event_calendar.csv")
+MACRO_EVENTS_FILE = "MACRO_EVENTS.parquet"
+MACRO_EVENT_TYPES = ('FOMC', 'US_CPI', 'RBI_MPC', 'RBI_POLICY')
+# Event types with a published forward schedule, and how far ahead it should reach.
+SCHEDULED_EVENT_TYPES = ('FOMC', 'US_CPI', 'RBI_MPC')
+MACRO_EVENTS_MIN_LEAD_DAYS = 60
+
+# Pillar 6: market breadth from the stored Equity bhavcopy days. Only these series are
+# counted (EQ also holds ETFs); changing them needs NSEADV/NSEDEC/NSEUNCH/NSEADR deleted.
+BREADTH_SERIES = ('EQ',)
+BREADTH_SYMBOLS = ('NSEADV', 'NSEDEC', 'NSEUNCH', 'NSEADR')
 
 # Budget day (Feb 1) is always attempted even if it falls on a weekend.
 # Actual market holidays (Republic Day, Holi, etc.) vary each year and are
@@ -384,7 +558,9 @@ class NSEMarketDataDownloader:
                      VOLATILITY_RAW, VOLATILITY_PROCESSED, MARKETACTIVITY_RAW, MARKETACTIVITY_PROCESSED,
                      PRICEBAND_RAW, PRICEBAND_PROCESSED, PERATIO_RAW, PERATIO_PROCESSED,
                      CORPBONDS_RAW, CORPBONDS_PROCESSED, DELIVERY_RAW, DELIVERY_PROCESSED,
-                     WDM_RAW, WDM_PROCESSED, MACRO_PROCESSED]:
+                     WDM_RAW, WDM_PROCESSED, PARTICIPANTOI_RAW, PARTICIPANTOI_PROCESSED,
+                     GIFTNIFTY_RAW, GIFTNIFTY_PROCESSED, GIFTNIFTY_LIVE, CALENDAR_PROCESSED,
+                     MACRO_PROCESSED]:
             path.mkdir(parents=True, exist_ok=True)
 
     def get_trading_days(self, start_date: datetime.date, end_date: datetime.date) -> List[datetime.date]:
@@ -953,7 +1129,7 @@ class NSEMarketDataDownloader:
             out['Unit'] = unit
             out['Source'] = 'Yahoo'
             out['Frequency'] = 'Daily'
-            out['Description'] = ''
+            out['Description'] = YAHOO_SERIES_DESCRIPTIONS.get(ticker, '')
 
             out = self._macro_normalize(out)
             if start_date is not None:
@@ -964,6 +1140,94 @@ class NSEMarketDataDownloader:
         except Exception as e:
             raise DownloadFailedError(
                 f"Parse error for Yahoo ticker {ticker}: {e}") from e
+
+    FBIL_CHUNK_DAYS = 366  # FBIL is asked for at most a year of one product per request
+
+    def download_fbil_product(self, product: str, start_date: datetime.date) -> list:
+        """Every row FBIL publishes for one product from `start_date` to today.
+
+        The public API behind fbil.org.in takes ISO dates and answers with a JSON
+        list; ranges are requested a year at a time, each retried with backoff.
+        """
+        rows = []
+        chunk_start, today = start_date, datetime.date.today()
+        while chunk_start <= today:
+            chunk_end = min(chunk_start + datetime.timedelta(days=self.FBIL_CHUNK_DAYS - 1), today)
+            rows.extend(self._fbil_request(product, chunk_start, chunk_end))
+            chunk_start = chunk_end + datetime.timedelta(days=1)
+        return rows
+
+    def _fbil_request(self, product: str, start_date: datetime.date,
+                      end_date: datetime.date) -> list:
+        url = f"{FBIL_API_URL}/{product}/fetchfiltered"
+        params = {'fromDate': start_date.isoformat(), 'toDate': end_date.isoformat(),
+                  'authenticated': 'false'}
+        headers = {'User-Agent': HEADERS['User-Agent'], 'Accept': 'application/json',
+                   'Referer': 'https://www.fbil.org.in/'}
+        last_error = None
+        for attempt in range(self.MACRO_MAX_RETRIES):
+            try:
+                response = requests.get(url, params=params, headers=headers,
+                                        timeout=60 + attempt * 15)
+                response.raise_for_status()
+                try:
+                    payload = response.json()
+                except ValueError as e:
+                    raise DownloadFailedError(f"FBIL returned non-JSON for {product}: {e}") from e
+                if not isinstance(payload, list):
+                    raise DownloadFailedError(
+                        f"Unexpected FBIL response for {product}: {str(payload)[:160]}")
+                return payload
+            except (requests.exceptions.RequestException, DownloadFailedError) as e:
+                last_error = e
+                if attempt < self.MACRO_MAX_RETRIES - 1:
+                    print(f"  [FBIL {product}] attempt {attempt + 1}/{self.MACRO_MAX_RETRIES} "
+                          f"failed: {e}. Retrying in {2 ** attempt}s.", flush=True)
+                    time.sleep(2 ** attempt)
+        raise DownloadFailedError(
+            f"FBIL download failed for {product} {start_date}..{end_date} after "
+            f"{self.MACRO_MAX_RETRIES} attempts: {last_error}")
+
+    def _fbil_frame(self, rows: list, symbol: str, product: str, field: Optional[str],
+                    value: Optional[str], name: str, unit: str) -> pd.DataFrame:
+        """One FBIL benchmark from a product's rows; a date published twice keeps its latest fixing.
+
+        Labels match ignoring spaces and case: FBIL printed 'INR/1 USD' for 'INR / 1 USD'
+        on some days of 2021.
+        """
+        def label(text):
+            return re.sub(r'\s+', '', str(text)).casefold()
+        selected = [row for row in rows if isinstance(row, dict)
+                    and (field is None or label(row.get(field, '')) == label(value))]
+        frame = pd.DataFrame({
+            'Date': [str(row.get('processRunDate') or '')[:10] for row in selected],
+            'Value': [row.get('rate') for row in selected],
+            'Published': [str(row.get('displayTime') or '') for row in selected],
+        })
+        out = frame.sort_values('Published', kind='stable')[['Date', 'Value']].copy()
+        out['Symbol'] = symbol
+        out['Series'] = product if field is None else f"{product}: {value}"
+        out['Name'] = name
+        out['Unit'] = unit
+        out['Source'] = 'FBIL'
+        out['Frequency'] = 'Daily'
+        out['Description'] = FBIL_SERIES_DESCRIPTIONS.get(symbol, '')
+        return self._macro_normalize(out)
+
+    def download_bis_series(self, definition: dict, start_date: datetime.date) -> pd.DataFrame:
+        """One BIS policy-rate series from `start_date` as Date/Value, retried with backoff."""
+        last_error = None
+        for attempt in range(self.MACRO_MAX_RETRIES):
+            try:
+                return japan_macro.download_bis_series(definition, start_date)
+            except (requests.exceptions.RequestException, ValueError, KeyError) as error:
+                last_error = error
+                if attempt < self.MACRO_MAX_RETRIES - 1:
+                    print(f"  [{definition['symbol']}] BIS attempt {attempt + 1}/"
+                          f"{self.MACRO_MAX_RETRIES} failed: {error}. Retrying in {2 ** attempt}s.",
+                          flush=True)
+                    time.sleep(2 ** attempt)
+        raise DownloadFailedError(f"BIS download failed for {definition['series']}: {last_error}")
 
     def download_cm_bhavcopy(self, date: datetime.date) -> Optional[pd.DataFrame]:
         """Downloads Equity (Capital Market) Bhavcopy for a given date."""
@@ -1409,6 +1673,121 @@ class NSEMarketDataDownloader:
         except Exception as e:
             print(f"Error parsing WDM Daily for {date}: {e}")
             raise DownloadFailedError(f"Parse error for WDM Daily {date}: {e}") from e
+
+    # --- Market-regime pillar reports (one file per day) ---
+
+    def download_participant_oi(self, date: datetime.date) -> Optional[pd.DataFrame]:
+        """Downloads NSE's F&O participant-wise open interest for a given date (Pillar 1)."""
+        url = f"{ARCHIVE_URL}/content/nsccl/fao_participant_oi_{date.strftime('%d%m%Y')}.csv"
+        content = self._download_file(url, referer=f"{BASE_URL}/all-reports-derivatives")
+        if not content:
+            return None
+        return self._parse_participant_oi(content, date)
+
+    def _parse_participant_oi(self, content: bytes, date: datetime.date) -> Optional[pd.DataFrame]:
+        """One row per participant (Client, DII, FII, Pro, TOTAL) of long/short contract counts.
+
+        The CSV opens with a title line naming its date ("... as on Dec 10, 2026"); the
+        header follows. A file titled with another date is not stored (None).
+        """
+        text = content.decode('utf-8-sig', errors='replace')
+        lines = text.splitlines()
+        header = next((i for i, line in enumerate(lines)
+                       if line.split(',', 1)[0].strip().strip('"').strip().lower()
+                       in ('client type', 'client_type')), None)
+        if header is None:
+            raise DownloadFailedError(f"No header row in Participant OI for {date}")
+        stated = re.search(r'as on\s+([A-Za-z]+\s+\d{1,2},\s*\d{4})', ' '.join(lines[:header]),
+                           re.IGNORECASE)
+        if stated:
+            for fmt in ('%b %d, %Y', '%B %d, %Y'):
+                try:
+                    stated_date = datetime.datetime.strptime(
+                        re.sub(r'\s+', ' ', stated.group(1)), fmt).date()
+                except ValueError:
+                    continue
+                if stated_date != date:
+                    print(f"  [Participant OI] File for {date} is dated {stated_date}; not stored.")
+                    return None
+                break
+        try:
+            df = pd.read_csv(io.StringIO('\n'.join(lines[header:])), dtype=str,
+                             skipinitialspace=True, on_bad_lines='skip')
+        except Exception as e:
+            raise DownloadFailedError(f"Parse error for Participant OI {date}: {e}") from e
+        df.columns = [str(c).strip() for c in df.columns]
+        df = df.rename(columns={df.columns[0]: 'Symbol'})
+        df = df.drop(columns=[c for c in df.columns if c.startswith('Unnamed') and df[c].isna().all()])
+        df['Symbol'] = df['Symbol'].fillna('').astype(str).str.strip()
+        df = df[df['Symbol'] != ''].copy()
+        # One processed file per participant (Windows file names ignore case); other
+        # labels, such as a note line, would become file names, so they are left out.
+        known = df['Symbol'].str.upper().isin(PARTICIPANT_NAMES)
+        if not known.all():
+            print(f"  [Participant OI] {date}: left out unknown rows "
+                  f"{df.loc[~known, 'Symbol'].tolist()[:3]}", flush=True)
+        df = df[known].copy()
+        if df.empty:
+            return None
+        df['Symbol'] = df['Symbol'].str.upper().map(PARTICIPANT_NAMES)
+        for col in df.columns.drop('Symbol'):
+            df[col] = pd.to_numeric(df[col].str.replace(',', '', regex=False).str.strip(),
+                                    errors='coerce')
+        df.insert(0, 'Date', date)
+        return df.reset_index(drop=True)
+
+    def download_gift_nifty(self, date: datetime.date) -> Optional[pd.DataFrame]:
+        """Downloads GIFT Nifty futures from the NSE IX bhavcopies for a given date (Pillar 3).
+
+        Rows from the full-day file are stored as GIFTNIFTY and rows from the session-1
+        file as GIFTNIFTY_S1. The full-day file appears only after the night session
+        closes at 2:45 AM IST, so a day with only the session-1 file is retried for
+        GIFTNIFTY_PUBLISH_GRACE_DAYS before its session-1 rows are stored alone.
+        """
+        stamp = date.strftime('%d%m%y')
+        full = self._download_file(f"{NSEIX_REPORT_URL}/G_T1_Bhavcopy_FO_{stamp}.CSV",
+                                   referer=NSEIX_REPORTS_PAGE)
+        session1 = self._download_file(f"{NSEIX_REPORT_URL}/G_T_Bhavcopy_FO_{stamp}.CSV",
+                                       referer=NSEIX_REPORTS_PAGE)
+        if (full is None and session1 is not None
+                and (datetime.date.today() - date).days <= GIFTNIFTY_PUBLISH_GRACE_DAYS):
+            raise DownloadFailedError(f"NSE IX full-day bhavcopy for {date} is not published yet")
+        frames = [self._parse_gift_nifty(content, date, symbol)
+                  for content, symbol in ((full, 'GIFTNIFTY'), (session1, 'GIFTNIFTY_S1'))
+                  if content]
+        frames = [frame for frame in frames if frame is not None]
+        return pd.concat(frames, ignore_index=True) if frames else None
+
+    def _parse_gift_nifty(self, content: bytes, date: datetime.date,
+                          symbol: str) -> Optional[pd.DataFrame]:
+        """GIFT Nifty contracts (FUTIDXNIFTY<expiry>) of one NSE IX futures bhavcopy.
+
+        Untraded contracts carry zero open/high/low and no close, as NSE IX prints them.
+        Value is in US dollars.
+        """
+        df = self._read_csv_with_encoding(content, dtype=str)
+        if df is None:
+            raise DownloadFailedError(f"Could not decode NSE IX bhavcopy for {date}")
+        df.columns = [str(c).strip().upper() for c in df.columns]
+        if 'CONTRACT_D' not in df.columns:
+            raise DownloadFailedError(
+                f"Unexpected NSE IX bhavcopy layout for {date}: {list(df.columns)[:6]}")
+        expiry = df['CONTRACT_D'].astype(str).str.strip().str.upper().str.extract(GIFTNIFTY_CONTRACT)['expiry']
+        rows = df[expiry.notna()]
+        if rows.empty:
+            return None
+        out = pd.DataFrame({
+            'Date': date, 'Symbol': symbol, 'Instrument': 'FUTIDX',
+            'Expiry': pd.to_datetime(expiry[rows.index], format='%d-%b-%Y').dt.date,
+        })
+        columns = {'PREVIOUS_S': 'Prev Settle', 'OPEN_PRICE': 'Open', 'HIGH_PRICE': 'High',
+                   'LOW_PRICE': 'Low', 'CLOSE_PRIC': 'Close', 'SETTLEMENT': 'Settle Price',
+                   'NET_CHANGE': 'Pct Change', 'OI_NO_CON': 'Open Int',
+                   'TRADED_QUA': 'Traded Qty', 'TRD_NO_CON': 'Contracts', 'TRADED_VAL': 'Value'}
+        for source, target in columns.items():
+            out[target] = (pd.to_numeric(rows[source], errors='coerce')
+                           if source in rows.columns else np.nan)
+        return out.reset_index(drop=True)
 
     def _clean_cm_data(self, df: pd.DataFrame, date: datetime.date) -> pd.DataFrame:
         """Standardizes Equity data.
@@ -2592,6 +2971,16 @@ class NSEMarketDataDownloader:
         df = self.download_wdm_daily(day)
         return (day, df)
 
+    def _download_day_poi(self, day: datetime.date) -> tuple:
+        """Download F&O participant-wise open interest for one day. Returns (day, df_or_None)."""
+        df = self.download_participant_oi(day)
+        return (day, df)
+
+    def _download_day_gift(self, day: datetime.date) -> tuple:
+        """Download GIFT Nifty (NSE IX) futures for one day. Returns (day, df_or_None)."""
+        df = self.download_gift_nifty(day)
+        return (day, df)
+
     NODATA_RETRY_SAMPLE = 10  # Number of random .nodata days to retry per category
 
     @staticmethod
@@ -2656,6 +3045,18 @@ class NSEMarketDataDownloader:
             print(f"  [{symbol}] Could not read stored file ({e}) — rebuilding.", flush=True)
             return None
         normalized = self._macro_normalize(stored)
+        return normalized if not normalized.empty else None
+
+    def _macro_read_strict(self, symbol: str) -> Optional[pd.DataFrame]:
+        """A stored Macro series, None only when absent or empty; an unreadable file raises.
+
+        For history a source cannot resend (latest-day snapshots, RBI-stamped days),
+        where rebuilding from None would replace the file with the newest rows only.
+        """
+        path = MACRO_PROCESSED / f"{symbol}.parquet"
+        if not path.exists():
+            return None
+        normalized = self._macro_normalize(pd.read_parquet(path, engine='pyarrow'))
         return normalized if not normalized.empty else None
 
     @staticmethod
@@ -2993,16 +3394,34 @@ class NSEMarketDataDownloader:
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
 
-    def update_macro_ratios(self):
-        """Incrementally recomputes ratios derived from stored Macro series."""
-        if not MACRO_RATIOS:
+    def _ratio_input(self, symbol: str) -> Optional[pd.DataFrame]:
+        """A ratio input: the stored Macro series, else the Close of an NSE index file."""
+        stored = self._macro_read(symbol)
+        if stored is not None:
+            return stored
+        path = INDICES_PROCESSED / f"{symbol}.parquet"
+        if not path.exists():
+            return None
+        index = pd.read_parquet(path, engine='pyarrow', columns=['Date', 'Close'])
+        normalized = self._macro_normalize(
+            index.rename(columns={'Close': 'Value'}).assign(Frequency='Daily'))
+        return normalized if not normalized.empty else None
+
+    def update_macro_ratios(self, ratios=None, label: str = "Derived Macro Ratios"):
+        """Incrementally recomputes ratios of stored series (MACRO_RATIOS by default).
+
+        Inputs come from Macro/Processed, or from the Close of an NSE index file when
+        Macro has no such symbol (SECTOR_RATIOS).
+        """
+        ratios = MACRO_RATIOS if ratios is None else ratios
+        if not ratios:
             return
 
-        print("\n--- Derived Macro Ratios ---", flush=True)
-        for symbol, num_symbol, den_symbol, name in MACRO_RATIOS:
+        print(f"\n--- {label} ---", flush=True)
+        for symbol, num_symbol, den_symbol, name in ratios:
             try:
-                numerator = self._macro_read(num_symbol)
-                denominator = self._macro_read(den_symbol)
+                numerator = self._ratio_input(num_symbol)
+                denominator = self._ratio_input(den_symbol)
                 if numerator is None or numerator.empty or denominator is None or denominator.empty:
                     print(f"  [{symbol}] Skipped - {num_symbol} or {den_symbol} "
                           f"not available.", flush=True)
@@ -3037,6 +3456,506 @@ class NSEMarketDataDownloader:
 
                 combined = self._macro_write(symbol, df, existing)
                 print(f"  [{symbol}] +{len(df):,} rows -> {len(combined):,} total "
+                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+            except Exception as e:
+                print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
+
+    # --- Market-regime pillar sources (README "Market-Regime Pillars") ---
+
+    def update_market_regime_pillars(self):
+        """Refreshes the pillar sources that are neither FRED/Yahoo series nor per-day NSE reports.
+
+        FRED_SERIES and YAHOO_SERIES hold the pillars' FRED and Yahoo series. Participant
+        OI and GIFT Nifty history are per-day categories in run_incremental_update, which
+        also computes breadth and sector ratios after the NSE downloads. A step that fails
+        unexpectedly is reported and skipped, so it never stops the NSE downloads.
+        """
+        for step in (self.update_fii_dii_activity,   # Pillar 1
+                     self.update_fbil_series,        # Pillar 2
+                     self.update_bis_series,         # Pillar 2
+                     self.update_ccil_10y,           # Pillar 2
+                     self.update_gift_nifty_quote,   # Pillar 3
+                     self.update_nse_holidays,       # Pillar 6
+                     self.update_macro_events):      # Pillar 6
+            try:
+                step()
+            except Exception as e:
+                print(f"  {step.__name__} failed; stored data kept: {type(e).__name__}: {e}",
+                      flush=True)
+
+    def _write_latest_rows(self, frame: pd.DataFrame):
+        """Stores each symbol of a latest-day Macro frame, keeping each symbol's history.
+
+        These sources cannot resend history, so a stored file that cannot be read is
+        left alone rather than replaced by the latest rows.
+        """
+        for symbol, rows in frame.groupby('Symbol', sort=False):
+            try:
+                combined = self._macro_write(symbol, rows, self._macro_read_strict(symbol))
+                latest = rows.iloc[-1]
+                print(f"  [{symbol}] {pd.Timestamp(latest['Date']):%Y-%m-%d}: "
+                      f"{latest['Value']:,.4f} {latest['Unit']} -> {len(combined):,} days stored "
+                      f"(from {combined['Date'].min()}).", flush=True)
+            except Exception as e:
+                print(f"  [{symbol}] Update failed; stored data retained: "
+                      f"{type(e).__name__}: {e}", flush=True)
+
+    def download_fii_dii_activity(self) -> Optional[pd.DataFrame]:
+        """FII/FPI and DII cash-market activity NSE shows for the latest day (Pillar 1)."""
+        content = self._download_file(NSE_FIIDII_URL, referer=NSE_FIIDII_PAGE)
+        return self._parse_fii_dii(content) if content else None
+
+    @staticmethod
+    def _parse_fii_dii(content: bytes) -> Optional[pd.DataFrame]:
+        """Macro rows FIIBUY/FIISELL/FIINET and DIIBUY/DIISELL/DIINET (Rs crore).
+
+        Rejects the whole payload when a category's net value is not buy minus sell.
+        """
+        try:
+            payload = json.loads(content)
+        except ValueError as e:
+            raise DownloadFailedError(f"NSE FII/DII response is not JSON: {e}") from e
+        if not isinstance(payload, list):
+            raise DownloadFailedError(f"Unexpected NSE FII/DII response: {str(payload)[:160]}")
+        rows = []
+        for item in payload:
+            category = str(item.get('category', '')).strip().upper() if isinstance(item, dict) else ''
+            participant = next((p for p in ('FII', 'DII') if category.startswith(p)), None)
+            if participant is None:
+                continue
+            values = [pd.to_numeric(str(item.get(key, '')).replace(',', '').strip(), errors='coerce')
+                      for key in ('buyValue', 'sellValue', 'netValue')]
+            date = pd.to_datetime(str(item.get('date', '')).strip(), format='%d-%b-%Y', errors='coerce')
+            if pd.isna(date) or any(pd.isna(value) for value in values):
+                raise DownloadFailedError(f"Incomplete NSE FII/DII row: {item}")
+            if abs(values[0] - values[1] - values[2]) > 0.05:
+                raise DownloadFailedError(f"NSE FII/DII net value is not buy minus sell: {item}")
+            label = 'FII/FPI' if participant == 'FII' else 'DII'
+            for suffix, value, measure in zip(('BUY', 'SELL', 'NET'), values,
+                                               ('Gross Purchases', 'Gross Sales', 'Net Purchases')):
+                rows.append({'Date': date, 'Symbol': f"{participant}{suffix}", 'Value': float(value),
+                             'Series': f"NSE fiidiiTradeReact {label} {suffix.lower()}",
+                             'Name': f"{label} Cash Market {measure}", 'Unit': 'INR crore',
+                             'Source': 'NSE', 'Frequency': 'Daily', 'Description': FIIDII_DESCRIPTION})
+        return pd.DataFrame(rows) if rows else None
+
+    def update_fii_dii_activity(self):
+        """Pillar 1: stores the latest day of FII/DII cash-market activity."""
+        print("\n--- Pillar 1: FII/DII Cash Market Activity (NSE, latest day) ---", flush=True)
+        try:
+            frame = self.download_fii_dii_activity()
+        except Exception as e:
+            print(f"  Not updated; stored data retained: {type(e).__name__}: {e}", flush=True)
+            return
+        if frame is None:
+            print("  NSE shows no FII/DII activity.", flush=True)
+            return
+        self._write_latest_rows(frame)
+
+    def update_fbil_series(self):
+        """Pillar 2: incrementally refreshes FBIL_SERIES, one request series per FBIL product."""
+        if not FBIL_SERIES:
+            return
+        print("\n--- Pillar 2: FBIL Benchmarks (USD/INR Reference Rate, MIBOR, T-Bills) ---", flush=True)
+        existing = {entry[0]: self._macro_read(entry[0]) for entry in FBIL_SERIES}
+        for product in dict.fromkeys(entry[1] for entry in FBIL_SERIES):
+            entries = [entry for entry in FBIL_SERIES if entry[1] == product]
+            starts = [self._macro_incremental_start(existing[entry[0]]) for entry in entries]
+            start = FBIL_HISTORY_START if None in starts else min(starts)
+            try:
+                rows = self.download_fbil_product(product, start)
+            except Exception as e:
+                print(f"  [FBIL {product}] Update failed; stored data retained: "
+                      f"{type(e).__name__}: {e}", flush=True)
+                continue
+            for symbol, _, field, value, name, unit in entries:
+                try:
+                    frame = self._fbil_frame(rows, symbol, product, field, value, name, unit)
+                    if frame.empty:
+                        print(f"  [{symbol}] No FBIL data since {start}.", flush=True)
+                        continue
+                    combined = self._macro_write(symbol, frame, existing[symbol])
+                    print(f"  [{symbol}] +{len(frame):,} rows from {start} -> {len(combined):,} total "
+                          f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                except Exception as e:
+                    print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
+
+    def update_bis_series(self):
+        """Pillar 2: refreshes BIS_SERIES, then stores the run date's rate from RBI's home page.
+
+        BIS publishes weeks late, so a day RBI stamps (Source RBI) is replaced once BIS
+        covers it. The BIS refresh restarts from BIS's own latest row, never from an RBI
+        stamp, so the days between the two are still filled.
+        """
+        if not BIS_SERIES:
+            return
+        print("\n--- Pillar 2: Policy Repo Rate (BIS, RBI home page) ---", flush=True)
+        for definition in BIS_SERIES:
+            symbol = definition['symbol']
+            try:
+                existing = self._macro_read_strict(symbol)
+            except Exception as e:
+                print(f"  [{symbol}] Stored file unreadable; kept as it is, not updated: "
+                      f"{type(e).__name__}: {e}", flush=True)
+                continue
+            try:
+                from_bis = existing[existing['Source'].eq('BIS')] if existing is not None else None
+                start = self._macro_incremental_start(from_bis)
+                if start is None:
+                    start = (pd.Timestamp(datetime.date.today())
+                             - pd.DateOffset(years=MACRO_MAX_HISTORY_YEARS)).date()
+                frame = self.download_bis_series(definition, start)
+                frame = self._macro_normalize(frame.assign(
+                    Symbol=symbol, Series=definition['series'], Name=definition['name'],
+                    Unit=definition['unit'], Source='BIS', Frequency=definition['frequency'],
+                    Description=definition['description'])) if frame is not None else None
+                if frame is None or frame.empty:
+                    print(f"  [{symbol}] No new BIS data since {start}.", flush=True)
+                else:
+                    existing = self._macro_write(symbol, frame, existing)
+                    print(f"  [{symbol}] +{len(frame):,} BIS rows from {start} -> {len(existing):,} total "
+                          f"({existing['Date'].min()} to {existing['Date'].max()}).", flush=True)
+            except Exception as e:
+                print(f"  [{symbol}] BIS update failed: {type(e).__name__}: {e}", flush=True)
+            if not definition.get('rbi_label'):
+                continue
+            try:
+                today = datetime.date.today()
+                if existing is not None and existing['Date'].eq(today).any() \
+                        and existing.loc[existing['Date'].eq(today), 'Source'].eq('BIS').all():
+                    continue
+                rate = self.download_rbi_rate(definition['rbi_label'])
+                stamp = pd.DataFrame([{
+                    'Date': today, 'Symbol': symbol, 'Value': rate,
+                    'Series': f"RBI home page: {definition['rbi_label']}", 'Name': definition['name'],
+                    'Unit': definition['unit'], 'Source': 'RBI', 'Frequency': definition['frequency'],
+                    'Description': f"{definition['rbi_label']} RBI's home page showed on this date; "
+                                   f"replaced by the BIS value once BIS publishes the day.",
+                }])
+                combined = self._macro_write(symbol, stamp, existing)
+                print(f"  [{symbol}] RBI home page {today}: {rate:.2f}% -> {len(combined):,} total.",
+                      flush=True)
+            except Exception as e:
+                print(f"  [{symbol}] RBI rate not stored: {type(e).__name__}: {e}", flush=True)
+
+    def download_rbi_rate(self, label: str) -> float:
+        """The rate RBI's home page lists under `label` in its policy rates box (Pillar 2)."""
+        last_error = None
+        for attempt in range(self.MACRO_MAX_RETRIES):
+            try:
+                response = requests.get(RBI_HOME_URL, headers={'User-Agent': HEADERS['User-Agent']},
+                                        timeout=40 + attempt * 15)
+                response.raise_for_status()
+                return self._parse_rbi_rate(response.content, label)
+            except (requests.exceptions.RequestException, DownloadFailedError) as e:
+                last_error = e
+                if attempt < self.MACRO_MAX_RETRIES - 1:
+                    time.sleep(2 ** attempt)
+        raise DownloadFailedError(f"RBI home page download failed: {last_error}")
+
+    @staticmethod
+    def _parse_rbi_rate(content: bytes, label: str) -> float:
+        """The percentage in the cell beside the table header `label` (e.g. ': 6.00%')."""
+        wanted = re.sub(r'\s+', ' ', label).strip().lower()
+        for header in BeautifulSoup(content, 'html.parser').find_all('th'):
+            if re.sub(r'\s+', ' ', header.get_text(' ', strip=True)).lower() != wanted:
+                continue
+            cell = header.find_next_sibling('td')
+            match = re.search(r'(\d+(?:\.\d+)?)\s*%', cell.get_text(' ', strip=True)) if cell else None
+            if match and 0 < float(match.group(1)) < 25:
+                return float(match.group(1))
+            raise DownloadFailedError(f"Unreadable RBI '{label}' cell: {cell}")
+        raise DownloadFailedError(f"RBI home page lists no '{label}'")
+
+    def download_ccil_10y(self) -> pd.DataFrame:
+        """The 10-year central G-Sec benchmark yield CCIL shows for the latest day (Pillar 2)."""
+        last_error = None
+        for attempt in range(self.MACRO_MAX_RETRIES):
+            try:
+                response = requests.get(CCIL_YIELDS_URL, headers={'User-Agent': HEADERS['User-Agent']},
+                                        timeout=40 + attempt * 15)
+                response.raise_for_status()
+                return self._parse_ccil_10y(response.content)
+            except (requests.exceptions.RequestException, DownloadFailedError) as e:
+                last_error = e
+                if attempt < self.MACRO_MAX_RETRIES - 1:
+                    time.sleep(2 ** attempt)
+        raise DownloadFailedError(f"CCIL yields download failed: {last_error}")
+
+    @staticmethod
+    def _parse_ccil_10y(content: bytes) -> pd.DataFrame:
+        """IN10Y from CCIL's tenor-wise yields table: the 9Y-10Y central government (not SGS) row."""
+        table = BeautifulSoup(content, 'html.parser').find('table', id='dtTable')
+        if table is None:
+            raise DownloadFailedError("CCIL page has no yields table (dtTable)")
+        for tr in table.find_all('tr'):
+            cells = [td.get_text(' ', strip=True) for td in tr.find_all('td')]
+            if len(cells) < 4 or cells[1] != CCIL_10Y_BUCKET or 'SGS' in cells[2].upper():
+                continue
+            date = pd.to_datetime(cells[0][:10], format='%Y-%m-%d', errors='coerce')
+            ytm = pd.to_numeric(cells[3], errors='coerce')
+            if pd.isna(date) or pd.isna(ytm):
+                raise DownloadFailedError(f"Unreadable CCIL 10-year row: {cells}")
+            return pd.DataFrame([{
+                'Date': date, 'Symbol': 'IN10Y', 'Value': float(ytm),
+                'Series': f"CCIL tenor-wise indicative yield {CCIL_10Y_BUCKET}",
+                'Name': 'India 10-Year Benchmark G-Sec Yield', 'Unit': 'Percent',
+                'Source': 'CCIL', 'Frequency': 'Daily',
+                'Description': f"CCIL indicative yield to maturity of the 10-year benchmark, "
+                               f"{cells[2]}. CCIL shows only the latest day, so history starts "
+                               f"with the first run; IN10YM is the monthly OECD backfill.",
+            }])
+        raise DownloadFailedError(f"CCIL table has no {CCIL_10Y_BUCKET} central government security")
+
+    def update_ccil_10y(self):
+        """Pillar 2: stores the latest CCIL 10-year benchmark yield."""
+        print("\n--- Pillar 2: India 10-Year G-Sec Yield (CCIL, latest day) ---", flush=True)
+        try:
+            frame = self.download_ccil_10y()
+        except Exception as e:
+            print(f"  [IN10Y] Not updated; stored data retained: {type(e).__name__}: {e}", flush=True)
+            return
+        self._write_latest_rows(frame)
+
+    def download_gift_nifty_quote(self) -> Optional[pd.DataFrame]:
+        """The GIFT Nifty quote in NSE's market-status feed (Pillar 3)."""
+        content = self._download_file(NSE_MARKET_STATUS_URL, referer=f"{BASE_URL}/")
+        return self._parse_gift_nifty_quote(content) if content else None
+
+    @staticmethod
+    def _parse_gift_nifty_quote(content: bytes) -> Optional[pd.DataFrame]:
+        """One row stamped with the quote's own time (IST), not the time it was fetched."""
+        try:
+            payload = json.loads(content)
+        except ValueError as e:
+            raise DownloadFailedError(f"NSE market status is not JSON: {e}") from e
+        quote = payload.get('giftnifty') if isinstance(payload, dict) else None
+        if not isinstance(quote, dict) or not quote:
+            return None
+
+        def number(key):
+            value = pd.to_numeric(pd.Series([quote.get(key)]), errors='coerce').iloc[0]
+            return float(value) if pd.notna(value) else np.nan
+
+        stamp = pd.to_datetime(str(quote.get('TIMESTMP', '')).strip(), format='%d-%b-%Y %H:%M',
+                               errors='coerce')
+        expiry = pd.to_datetime(str(quote.get('EXPIRYDATE', '')).strip(), format='%d-%b-%Y',
+                                errors='coerce')
+        if pd.isna(stamp) or pd.isna(expiry) or not np.isfinite(number('LASTPRICE')):
+            raise DownloadFailedError(f"Incomplete GIFT Nifty quote: {quote}")
+        return pd.DataFrame([{
+            'Timestamp': stamp, 'Date': stamp.date(), 'Symbol': 'GIFTNIFTY', 'Instrument': 'FUTIDX',
+            'Expiry': expiry.date(), 'Last Price': number('LASTPRICE'),
+            'Day Change': number('DAYCHANGE'), 'Pct Change': number('PERCHANGE'),
+            'Contracts': number('CONTRACTSTRADED'), 'Fetched At': pd.Timestamp.now().floor('s'),
+        }])
+
+    def update_gift_nifty_quote(self):
+        """Pillar 3: appends the current GIFT Nifty quote to GiftNifty/Live, one row per quote time."""
+        print("\n--- Pillar 3: GIFT Nifty Quote (NSE market status) ---", flush=True)
+        try:
+            quote = self.download_gift_nifty_quote()
+            if quote is None:
+                print("  NSE shows no GIFT Nifty quote.", flush=True)
+                return
+            path = GIFTNIFTY_LIVE / GIFTNIFTY_QUOTES_FILE
+            frames = [pd.read_parquet(path, engine='pyarrow'), quote] if path.exists() else [quote]
+            combined = (pd.concat(frames, ignore_index=True)
+                        .drop_duplicates(subset=['Timestamp', 'Expiry'], keep='last')
+                        .sort_values('Timestamp', kind='stable')
+                        .reset_index(drop=True))
+            self._write_parquet_atomic(combined, path)
+            row = quote.iloc[0]
+            print(f"  [GIFTNIFTY] {row['Timestamp']:%Y-%m-%d %H:%M} IST: {row['Last Price']:,.1f} "
+                  f"({row['Pct Change']:+.2f}%), expiry {row['Expiry']}; {len(combined):,} quotes "
+                  f"stored.", flush=True)
+        except Exception as e:
+            print(f"  [GIFTNIFTY] Quote not stored: {type(e).__name__}: {e}", flush=True)
+
+    def download_nse_holidays(self) -> Optional[pd.DataFrame]:
+        """NSE's trading holidays for the current year, every segment (Pillar 6)."""
+        content = self._download_file(NSE_HOLIDAYS_URL, referer=NSE_HOLIDAYS_PAGE)
+        return self._parse_nse_holidays(content) if content else None
+
+    @staticmethod
+    def _parse_nse_holidays(content: bytes) -> Optional[pd.DataFrame]:
+        """Date, Symbol (segment code such as CM or FO), Description, Weekday."""
+        try:
+            payload = json.loads(content)
+        except ValueError as e:
+            raise DownloadFailedError(f"NSE holiday list is not JSON: {e}") from e
+        if not isinstance(payload, dict):
+            raise DownloadFailedError(f"Unexpected NSE holiday list: {str(payload)[:160]}")
+        rows = []
+        for segment, holidays in payload.items():
+            for item in holidays if isinstance(holidays, list) else []:
+                day = pd.to_datetime(str(item.get('tradingDate', '')).strip(), format='%d-%b-%Y',
+                                     errors='coerce')
+                if pd.isna(day):
+                    raise DownloadFailedError(f"Unreadable NSE holiday date in {segment}: {item}")
+                rows.append({'Date': day.date(), 'Symbol': str(segment).strip(),
+                             'Description': str(item.get('description') or '').strip(),
+                             'Weekday': str(item.get('weekDay') or '').strip()})
+        return pd.DataFrame(rows) if rows else None
+
+    @staticmethod
+    def _merge_holidays(stored: Optional[pd.DataFrame], fresh: pd.DataFrame) -> pd.DataFrame:
+        """NSE revises a year's list in place, so fresh rows replace each segment-year they cover."""
+        if stored is None or stored.empty:
+            combined = fresh
+        else:
+            covered = set(zip(fresh['Symbol'], (day.year for day in fresh['Date'])))
+            keep = [(segment, day.year) not in covered
+                    for segment, day in zip(stored['Symbol'], stored['Date'])]
+            combined = pd.concat([stored[keep], fresh], ignore_index=True)
+        return combined.sort_values(['Date', 'Symbol'], kind='stable').reset_index(drop=True)
+
+    def update_nse_holidays(self):
+        """Pillar 6: merges NSE's current holiday list into Calendar/Processed."""
+        print("\n--- Pillar 6: NSE Trading Holidays ---", flush=True)
+        try:
+            fresh = self.download_nse_holidays()
+            if fresh is None or not fresh['Symbol'].eq('CM').any():
+                print("  NSE returned no capital-market holiday list; stored calendar kept.", flush=True)
+                return
+            path = CALENDAR_PROCESSED / NSE_HOLIDAYS_FILE
+            stored = (self._restore_date_columns(pd.read_parquet(path, engine='pyarrow'))
+                      if path.exists() else None)
+            combined = self._merge_holidays(stored, fresh)
+            self._write_parquet_atomic(combined, path)
+            upcoming = sorted(day for day in fresh.loc[fresh['Symbol'].eq('CM'), 'Date']
+                              if day >= datetime.date.today())
+            print(f"  {len(fresh):,} holidays in {fresh['Symbol'].nunique()} segments for "
+                  f"{sorted({day.year for day in fresh['Date']})}; {len(combined):,} stored. "
+                  f"Next CM holiday: {upcoming[0] if upcoming else 'none listed'}.", flush=True)
+        except Exception as e:
+            print(f"  Holidays not updated; stored calendar kept: {type(e).__name__}: {e}", flush=True)
+
+    @staticmethod
+    def _read_macro_events(path: Path) -> pd.DataFrame:
+        """The hand-kept event table, validated: ISO dates, known events, one row per date and event."""
+        frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+        missing = {'Date', 'Event', 'Country', 'Description', 'Source'} - set(frame.columns)
+        if missing:
+            raise ValueError(f"{path.name} lacks columns {sorted(missing)}")
+        frame = frame.apply(lambda column: column.str.strip())
+        dates = pd.to_datetime(frame['Date'], format='%Y-%m-%d', errors='coerce')
+        if dates.isna().any():
+            raise ValueError(f"{path.name} has unreadable dates, e.g. {frame.loc[dates.isna(), 'Date'].iloc[0]!r}")
+        unknown = sorted(set(frame['Event']) - set(MACRO_EVENT_TYPES))
+        if unknown:
+            raise ValueError(f"{path.name} has unknown events {unknown}; expected {MACRO_EVENT_TYPES}")
+        events = pd.DataFrame({'Date': dates.dt.date, 'Symbol': frame['Event'],
+                               'Country': frame['Country'], 'Description': frame['Description'],
+                               'Source': frame['Source']})
+        repeated = events[events.duplicated(['Date', 'Symbol'], keep=False)]
+        if not repeated.empty:
+            raise ValueError(f"{path.name} lists {repeated['Symbol'].iloc[0]} on "
+                             f"{repeated['Date'].iloc[0]} more than once")
+        return events.sort_values(['Date', 'Symbol'], kind='stable').reset_index(drop=True)
+
+    def update_macro_events(self):
+        """Pillar 6: copies the event table into Calendar/Processed and flags an expiring schedule."""
+        print("\n--- Pillar 6: Macro Event Calendar (FOMC, US CPI, RBI) ---", flush=True)
+        try:
+            events = self._read_macro_events(MACRO_EVENTS_CSV)
+        except (OSError, ValueError) as e:
+            print(f"  Not updated; stored calendar kept: {e}", flush=True)
+            return
+        path = CALENDAR_PROCESSED / MACRO_EVENTS_FILE
+        try:
+            # The CSV holds every event, so an unreadable stored copy is simply rewritten.
+            try:
+                stored = (self._restore_date_columns(pd.read_parquet(path, engine='pyarrow'))
+                          if path.exists() else None)
+            except Exception:
+                stored = None
+            if stored is None or not stored.equals(events):
+                self._write_parquet_atomic(events, path)
+        except Exception as e:
+            print(f"  {MACRO_EVENTS_FILE} not written: {type(e).__name__}: {e}", flush=True)
+        lead = datetime.date.today() + datetime.timedelta(days=MACRO_EVENTS_MIN_LEAD_DAYS)
+        for event, dates in events.groupby('Symbol', sort=False)['Date']:
+            print(f"  [{event}] {len(dates):,} dates, {dates.min()} to {dates.max()}.", flush=True)
+        for event in SCHEDULED_EVENT_TYPES:
+            dates = events.loc[events['Symbol'].eq(event), 'Date']
+            if dates.empty or dates.max() < lead:
+                print(f"  [{event}] Schedule ends {dates.max() if not dates.empty else 'nowhere'}: add "
+                      f"the next schedule to {MACRO_EVENTS_CSV.name} once it is published.", flush=True)
+
+    @staticmethod
+    def _breadth_counts(path: Path) -> Optional[tuple]:
+        """(advances, declines, unchanged) among one Equity raw day's BREADTH_SERIES rows."""
+        try:
+            columns = ['Series', 'Close', 'Prev Close']
+            if not set(columns).issubset(pq.read_schema(path).names):
+                return None
+            frame = pq.read_table(path, columns=columns).to_pandas()
+        except Exception:
+            return None
+        close = pd.to_numeric(frame['Close'], errors='coerce')
+        previous = pd.to_numeric(frame['Prev Close'], errors='coerce')
+        counted = (frame['Series'].astype(str).str.strip().str.upper().isin(BREADTH_SERIES)
+                   & close.notna() & (previous > 0))
+        close, previous = close[counted], previous[counted]
+        return int((close > previous).sum()), int((close < previous).sum()), int((close == previous).sum())
+
+    def update_market_breadth(self):
+        """Pillar 6: advance/decline counts for stored Equity days not yet counted."""
+        print("\n--- Pillar 6: Market Breadth (NSE Equity bhavcopy) ---", flush=True)
+        existing = {symbol: self._macro_read(symbol) for symbol in BREADTH_SYMBOLS}
+        # A day is done once every count series holds it, so a failed write is recounted.
+        # NSEADR is left out: it rightly has no row on days without decliners.
+        counted = set.intersection(*[
+            set(existing[symbol]['Date']) if existing[symbol] is not None else set()
+            for symbol in ('NSEADV', 'NSEDEC', 'NSEUNCH')])
+        days = {}
+        for path in EQUITY_RAW.glob("cm_*.parquet"):
+            match = RAW_DAY_FILE.match(path.name)
+            if not match or match.group('copy'):
+                continue
+            try:
+                day = datetime.datetime.strptime(match.group('day'), '%Y%m%d').date()
+            except ValueError:
+                continue
+            if day not in counted:
+                days[day] = path
+        if not days:
+            print("  No new Equity days to count.", flush=True)
+            return
+        print(f"  Counting {len(days):,} Equity days...", flush=True)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            counts = dict(zip(days, pool.map(self._breadth_counts, days.values())))
+        unreadable = sorted(day for day, value in counts.items() if value is None)
+        if unreadable:
+            print(f"  {len(unreadable)} Equity days unreadable or without Close/Prev Close "
+                  f"(e.g. {unreadable[0]}); retried next run.", flush=True)
+        frame = pd.DataFrame([(day, *value) for day, value in counts.items() if value is not None],
+                             columns=['Date', 'Advances', 'Declines', 'Unchanged'])
+        if frame.empty:
+            return
+        series = '/'.join(BREADTH_SERIES)
+        ratio = frame['Advances'] / frame['Declines'].where(frame['Declines'] > 0)
+        definitions = {
+            'NSEADV': (frame['Advances'], 'NSE Advancing Stocks', 'Count',
+                       f"{series}-series stocks closing above their previous close."),
+            'NSEDEC': (frame['Declines'], 'NSE Declining Stocks', 'Count',
+                       f"{series}-series stocks closing below their previous close."),
+            'NSEUNCH': (frame['Unchanged'], 'NSE Unchanged Stocks', 'Count',
+                        f"{series}-series stocks closing at their previous close."),
+            'NSEADR': (ratio, 'NSE Advance/Decline Ratio', 'Ratio',
+                       f"Advancing over declining {series}-series stocks; days without "
+                       f"decliners are left out."),
+        }
+        for symbol, (values, name, unit, description) in definitions.items():
+            try:
+                out = pd.DataFrame({'Date': frame['Date'], 'Value': values, 'Symbol': symbol,
+                                    'Series': f"NSE Equity bhavcopy {series}", 'Name': name,
+                                    'Unit': unit, 'Source': 'Derived', 'Frequency': 'Daily',
+                                    'Description': description + " Counted from the stored "
+                                                   "Equity bhavcopy (Close vs Prev Close)."})
+                combined = self._macro_write(symbol, out, existing[symbol])
+                print(f"  [{symbol}] +{len(frame):,} days -> {len(combined):,} total "
                       f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
@@ -3427,7 +4346,10 @@ class NSEMarketDataDownloader:
           1. Retry a random sample of .nodata days (recover false negatives)
           2. Download missing days concurrently (newest-first)
           3. Merge raw day-parquet files into per-symbol processed files
-        One-time repairs for data written by earlier versions run first.
+        Categories whose reports start later (CATEGORY_START_DATES) are not requested
+        before their first day. One-time repairs for data written by earlier versions
+        run first; market-regime pillar sources run before the NSE categories, and
+        breadth and sector ratios, which use the NSE days just merged, after them.
         """
         print("Starting Incremental Update...")
         t0 = time.time()
@@ -3443,6 +4365,7 @@ class NSEMarketDataDownloader:
         self.update_worldbank_series()
         self.update_yahoo_series()
         self.update_macro_ratios()
+        self.update_market_regime_pillars()
         self.update_japan_series()
         self.update_schiller_series()
 
@@ -3460,6 +4383,10 @@ class NSEMarketDataDownloader:
             ("Corporate Bonds",    self._download_day_cb,  CORPBONDS_RAW,     "cb",  CORPBONDS_PROCESSED),
             ("Delivery Positions", self._download_day_del, DELIVERY_RAW,      "del", DELIVERY_PROCESSED),
             ("WDM Daily",          self._download_day_wdm, WDM_RAW,           "wdm", WDM_PROCESSED),
+            # Pillar 1: participant positioning (F&O open interest by Client/DII/FII/Pro)
+            ("Participant OI",     self._download_day_poi, PARTICIPANTOI_RAW, "poi", PARTICIPANTOI_PROCESSED),
+            # Pillar 3: GIFT Nifty overnight cue (NSE IX futures bhavcopy)
+            ("GIFT Nifty",         self._download_day_gift, GIFTNIFTY_RAW,    "gift", GIFTNIFTY_PROCESSED),
         ]
 
         for label, download_fn, raw_dir, prefix, processed_dir in categories:
@@ -3470,7 +4397,9 @@ class NSEMarketDataDownloader:
             # dates that were falsely marked due to transient failures
             self._retry_nodata_sample(download_fn, raw_dir, prefix, processed_dir, label)
 
-            self._concurrent_download(all_days, download_fn, raw_dir, prefix, label)
+            first_day = CATEGORY_START_DATES.get(prefix, DEFAULT_START_DATE)
+            days = [day for day in all_days if day >= first_day]
+            self._concurrent_download(days, download_fn, raw_dir, prefix, label)
             self.merge_raw_to_processed(raw_dir, prefix, processed_dir, label)
             cat_elapsed = time.time() - cat_t0
 
@@ -3487,6 +4416,15 @@ class NSEMarketDataDownloader:
                   f"took {cat_elapsed:.1f}s", flush=True)
             print(f"  {label} update done.", flush=True)
 
+        # Pillar 6: breadth counts the Equity days merged above; sector ratios use
+        # the index closes merged above. A failure here never skips the steps after it.
+        for step in (self.update_market_breadth,
+                     lambda: self.update_macro_ratios(SECTOR_RATIOS, "Pillar 6: Sector Ratios")):
+            try:
+                step()
+            except Exception as e:
+                print(f"  Pillar 6 step failed; stored data kept: {type(e).__name__}: {e}",
+                      flush=True)
         self.update_india_schiller_series()
         elapsed = time.time() - t0
         print(f"\nUpdate Complete. Total time: {elapsed:.1f}s")

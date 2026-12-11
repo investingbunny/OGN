@@ -12,5 +12,7 @@ dist/
 .DS_Store
 *.ftr
 *.csv
+# Hand-kept event table read by OGN v2.0-download.py
+!macro_event_calendar.csv
 Datastore/
 *.log

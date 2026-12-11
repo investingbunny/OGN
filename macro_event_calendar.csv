@@ -1,0 +1,482 @@
+Date,Event,Country,Description,Source
+2010-01-15,US_CPI,US,CPI for December 2009,https://www.bls.gov/news.release/archives/cpi_01152010.htm
+2010-01-27,FOMC,US,Scheduled meeting Jan 26-27 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-01-29,RBI_POLICY,IN,Third Quarter Review of Monetary Policy 2009-10,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=21997
+2010-02-19,US_CPI,US,CPI for January 2010,https://www.bls.gov/news.release/archives/cpi_02192010.htm
+2010-03-16,FOMC,US,Scheduled meeting Mar 16 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-03-18,US_CPI,US,CPI for February 2010,https://www.bls.gov/news.release/archives/cpi_03182010.htm
+2010-03-19,RBI_POLICY,IN,Unscheduled repo and reverse repo rate hike,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=22208
+2010-04-14,US_CPI,US,CPI for March 2010,https://www.bls.gov/news.release/archives/cpi_04142010.htm
+2010-04-20,RBI_POLICY,IN,Annual Policy Statement 2010-11,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=22363
+2010-04-28,FOMC,US,Scheduled meeting Apr 27-28 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-05-09,FOMC,US,Unscheduled conference call May 9 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-05-19,US_CPI,US,CPI for April 2010,https://www.bls.gov/news.release/archives/cpi_05192010.htm
+2010-06-17,US_CPI,US,CPI for May 2010,https://www.bls.gov/news.release/archives/cpi_06172010.htm
+2010-06-23,FOMC,US,Scheduled meeting Jun 22-23 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-07-02,RBI_POLICY,IN,Unscheduled repo and reverse repo rate hike,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=22766
+2010-07-16,US_CPI,US,CPI for June 2010,https://www.bls.gov/news.release/archives/cpi_07162010.htm
+2010-07-27,RBI_POLICY,IN,First Quarter Review of Monetary Policy 2010-11,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=22884
+2010-08-10,FOMC,US,Scheduled meeting Aug 10 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-08-13,US_CPI,US,CPI for July 2010,https://www.bls.gov/news.release/archives/cpi_08132010.htm
+2010-09-16,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Sep 2010,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=23134
+2010-09-17,US_CPI,US,CPI for August 2010,https://www.bls.gov/news.release/archives/cpi_09172010.htm
+2010-09-21,FOMC,US,Scheduled meeting Sep 21 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-10-15,US_CPI,US,CPI for September 2010,https://www.bls.gov/news.release/archives/cpi_10152010.htm
+2010-11-02,RBI_POLICY,IN,Second Quarter Review of Monetary Policy 2010-11,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=23360
+2010-11-03,FOMC,US,Scheduled meeting Nov 2-3 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-11-17,US_CPI,US,CPI for October 2010,https://www.bls.gov/news.release/archives/cpi_11172010.htm
+2010-12-14,FOMC,US,Scheduled meeting Dec 14 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2010.htm
+2010-12-15,US_CPI,US,CPI for November 2010,https://www.bls.gov/news.release/archives/cpi_12152010.htm
+2010-12-16,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Dec 2010,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=23589
+2011-01-14,US_CPI,US,CPI for December 2010,https://www.bls.gov/news.release/archives/cpi_01142011.htm
+2011-01-25,RBI_POLICY,IN,Third Quarter Review of Monetary Policy 2010-11,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=23812
+2011-01-26,FOMC,US,Scheduled meeting Jan 25-26 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-02-17,US_CPI,US,CPI for January 2011,https://www.bls.gov/news.release/archives/cpi_02172011.htm
+2011-03-15,FOMC,US,Scheduled meeting Mar 15 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-03-17,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Mar 2011,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=24075
+2011-03-17,US_CPI,US,CPI for February 2011,https://www.bls.gov/news.release/archives/cpi_03172011.htm
+2011-04-15,US_CPI,US,CPI for March 2011,https://www.bls.gov/news.release/archives/cpi_04152011.htm
+2011-04-27,FOMC,US,Scheduled meeting Apr 26-27 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-05-03,RBI_POLICY,IN,Annual Policy Statement 2011-12,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=24335
+2011-05-13,US_CPI,US,CPI for April 2011,https://www.bls.gov/news.release/archives/cpi_05132011.htm
+2011-06-15,US_CPI,US,CPI for May 2011,https://www.bls.gov/news.release/archives/cpi_06152011.htm
+2011-06-16,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Jun 2011,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=24567
+2011-06-22,FOMC,US,Scheduled meeting Jun 21-22 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-07-15,US_CPI,US,CPI for June 2011,https://www.bls.gov/news.release/archives/cpi_07152011.htm
+2011-07-26,RBI_POLICY,IN,First Quarter Review of Monetary Policy 2011-12,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=24786
+2011-08-09,FOMC,US,Scheduled meeting Aug 9 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-08-18,US_CPI,US,CPI for July 2011,https://www.bls.gov/news.release/archives/cpi_08182011.htm
+2011-09-15,US_CPI,US,CPI for August 2011,https://www.bls.gov/news.release/archives/cpi_09152011.htm
+2011-09-16,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Sep 2011,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=25076
+2011-09-21,FOMC,US,Scheduled meeting Sep 20-21 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-10-19,US_CPI,US,CPI for September 2011,https://www.bls.gov/news.release/archives/cpi_10192011.htm
+2011-10-25,RBI_POLICY,IN,Second Quarter Review of Monetary Policy 2011-12,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=25299
+2011-11-02,FOMC,US,Scheduled meeting Nov 1-2 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-11-16,US_CPI,US,CPI for October 2011,https://www.bls.gov/news.release/archives/cpi_11162011.htm
+2011-12-13,FOMC,US,Scheduled meeting Dec 13 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2011.htm
+2011-12-16,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Dec 2011,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=25602
+2011-12-16,US_CPI,US,CPI for November 2011,https://www.bls.gov/news.release/archives/cpi_12162011.htm
+2012-01-19,US_CPI,US,CPI for December 2011,https://www.bls.gov/news.release/archives/cpi_01192012.htm
+2012-01-24,RBI_POLICY,IN,Third Quarter Review of Monetary Policy 2011-12,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=25841
+2012-01-25,FOMC,US,Scheduled meeting Jan 24-25 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-02-17,US_CPI,US,CPI for January 2012,https://www.bls.gov/news.release/archives/cpi_02172012.htm
+2012-03-09,RBI_POLICY,IN,Unscheduled CRR cut of 75 bps,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=26097
+2012-03-13,FOMC,US,Scheduled meeting Mar 13 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-03-15,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Mar 2012,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=26124
+2012-03-16,US_CPI,US,CPI for February 2012,https://www.bls.gov/news.release/archives/cpi_03162012.htm
+2012-04-13,US_CPI,US,CPI for March 2012,https://www.bls.gov/news.release/archives/cpi_04132012.htm
+2012-04-17,RBI_POLICY,IN,Annual Policy Statement 2012-13,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=26314
+2012-04-25,FOMC,US,Scheduled meeting Apr 24-25 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-05-15,US_CPI,US,CPI for April 2012,https://www.bls.gov/news.release/archives/cpi_05152012.htm
+2012-06-14,US_CPI,US,CPI for May 2012,https://www.bls.gov/news.release/archives/cpi_06142012.htm
+2012-06-18,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Jun 2012,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=26665
+2012-06-20,FOMC,US,Scheduled meeting Jun 19-20 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-07-17,US_CPI,US,CPI for June 2012,https://www.bls.gov/news.release/archives/cpi_07172012.htm
+2012-07-31,RBI_POLICY,IN,First Quarter Review of Monetary Policy 2012-13,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=26935
+2012-08-01,FOMC,US,Scheduled meeting Jul 31-Aug 1 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-08-15,US_CPI,US,CPI for July 2012,https://www.bls.gov/news.release/archives/cpi_08152012.htm
+2012-09-13,FOMC,US,Scheduled meeting Sep 12-13 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-09-14,US_CPI,US,CPI for August 2012,https://www.bls.gov/news.release/archives/cpi_09142012.htm
+2012-09-17,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Sep 2012,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=27222
+2012-10-16,US_CPI,US,CPI for September 2012,https://www.bls.gov/news.release/archives/cpi_10162012.htm
+2012-10-24,FOMC,US,Scheduled meeting Oct 23-24 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-10-30,RBI_POLICY,IN,Second Quarter Review of Monetary Policy 2012-13,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=27483
+2012-11-15,US_CPI,US,CPI for October 2012,https://www.bls.gov/news.release/archives/cpi_11152012.htm
+2012-12-12,FOMC,US,Scheduled meeting Dec 11-12 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2012.htm
+2012-12-14,US_CPI,US,CPI for November 2012,https://www.bls.gov/news.release/archives/cpi_12142012.htm
+2012-12-18,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Dec 2012,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=27783
+2013-01-16,US_CPI,US,CPI for December 2012,https://www.bls.gov/news.release/archives/cpi_01162013.htm
+2013-01-29,RBI_POLICY,IN,Third Quarter Review of Monetary Policy 2012-13,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=28038
+2013-01-30,FOMC,US,Scheduled meeting Jan 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-02-21,US_CPI,US,CPI for January 2013,https://www.bls.gov/news.release/archives/cpi_02212013.htm
+2013-03-15,US_CPI,US,CPI for February 2013,https://www.bls.gov/news.release/archives/cpi_03152013.htm
+2013-03-19,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Mar 2013,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=28335
+2013-03-20,FOMC,US,Scheduled meeting Mar 19-20 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-04-16,US_CPI,US,CPI for March 2013,https://www.bls.gov/news.release/archives/cpi_04162013.htm
+2013-05-01,FOMC,US,Scheduled meeting Apr 30-May 1 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-05-03,RBI_POLICY,IN,Annual Policy Statement 2013-14,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=28594
+2013-05-16,US_CPI,US,CPI for April 2013,https://www.bls.gov/news.release/archives/cpi_05162013.htm
+2013-06-17,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Jun 2013,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=28879
+2013-06-18,US_CPI,US,CPI for May 2013,https://www.bls.gov/news.release/archives/cpi_06182013.htm
+2013-06-19,FOMC,US,Scheduled meeting Jun 18-19 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-07-15,RBI_POLICY,IN,Unscheduled MSF and Bank Rate hike to 10.25% with LAF cap (repo unchanged),https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=29086
+2013-07-16,US_CPI,US,CPI for June 2013,https://www.bls.gov/news.release/archives/cpi_07162013.htm
+2013-07-23,RBI_POLICY,IN,Unscheduled LAF limit and daily CRR maintenance tightening,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=29140
+2013-07-30,RBI_POLICY,IN,First Quarter Review of Monetary Policy 2013-14,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=29192
+2013-07-31,FOMC,US,Scheduled meeting Jul 30-31 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-08-15,US_CPI,US,CPI for July 2013,https://www.bls.gov/news.release/archives/cpi_08152013.htm
+2013-09-17,US_CPI,US,CPI for August 2013,https://www.bls.gov/news.release/archives/cpi_09172013.htm
+2013-09-18,FOMC,US,Scheduled meeting Sep 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-09-20,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Sep 2013,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=29590
+2013-10-07,RBI_POLICY,IN,Unscheduled MSF and Bank Rate cut of 50 bps,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=29711
+2013-10-29,RBI_POLICY,IN,Second Quarter Review of Monetary Policy 2013-14,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=29858
+2013-10-30,FOMC,US,Scheduled meeting Oct 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-10-30,US_CPI,US,CPI for September 2013 (delayed),https://www.bls.gov/news.release/archives/cpi_10302013.htm
+2013-11-20,US_CPI,US,CPI for October 2013 (delayed),https://www.bls.gov/news.release/archives/cpi_11202013.htm
+2013-12-17,US_CPI,US,CPI for November 2013,https://www.bls.gov/news.release/archives/cpi_12172013.htm
+2013-12-18,FOMC,US,Scheduled meeting Dec 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2013.htm
+2013-12-18,RBI_POLICY,IN,Mid-Quarter Monetary Policy Review Dec 2013,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=30209
+2014-01-16,US_CPI,US,CPI for December 2013,https://www.bls.gov/news.release/archives/cpi_01162014.htm
+2014-01-28,RBI_POLICY,IN,Third Quarter Review of Monetary Policy 2013-14,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=30495
+2014-01-29,FOMC,US,Scheduled meeting Jan 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-02-20,US_CPI,US,CPI for January 2014,https://www.bls.gov/news.release/archives/cpi_02202014.htm
+2014-03-18,US_CPI,US,CPI for February 2014,https://www.bls.gov/news.release/archives/cpi_03182014.htm
+2014-03-19,FOMC,US,Scheduled meeting Mar 18-19 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-04-01,RBI_POLICY,IN,First Bi-monthly Monetary Policy Statement 2014-15,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=30911
+2014-04-15,US_CPI,US,CPI for March 2014,https://www.bls.gov/news.release/archives/cpi_04152014.htm
+2014-04-30,FOMC,US,Scheduled meeting Apr 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-05-15,US_CPI,US,CPI for April 2014,https://www.bls.gov/news.release/archives/cpi_05152014.htm
+2014-06-03,RBI_POLICY,IN,Second Bi-monthly Monetary Policy Statement 2014-15,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=31329
+2014-06-17,US_CPI,US,CPI for May 2014,https://www.bls.gov/news.release/archives/cpi_06172014.htm
+2014-06-18,FOMC,US,Scheduled meeting Jun 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-07-22,US_CPI,US,CPI for June 2014,https://www.bls.gov/news.release/archives/cpi_07222014.htm
+2014-07-30,FOMC,US,Scheduled meeting Jul 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-08-05,RBI_POLICY,IN,Third Bi-monthly Monetary Policy Statement 2014-15,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=31773
+2014-08-19,US_CPI,US,CPI for July 2014,https://www.bls.gov/news.release/archives/cpi_08192014.htm
+2014-09-17,FOMC,US,Scheduled meeting Sep 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-09-17,US_CPI,US,CPI for August 2014,https://www.bls.gov/news.release/archives/cpi_09172014.htm
+2014-09-30,RBI_POLICY,IN,Fourth Bi-monthly Monetary Policy Statement 2014-15,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=32197
+2014-10-22,US_CPI,US,CPI for September 2014,https://www.bls.gov/news.release/archives/cpi_10222014.htm
+2014-10-29,FOMC,US,Scheduled meeting Oct 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-11-20,US_CPI,US,CPI for October 2014,https://www.bls.gov/news.release/archives/cpi_11202014.htm
+2014-12-02,RBI_POLICY,IN,Fifth Bi-monthly Monetary Policy Statement 2014-15,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=32649
+2014-12-17,FOMC,US,Scheduled meeting Dec 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2014.htm
+2014-12-17,US_CPI,US,CPI for November 2014,https://www.bls.gov/news.release/archives/cpi_12172014.htm
+2015-01-15,RBI_POLICY,IN,Unscheduled repo rate cut,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=33012
+2015-01-16,US_CPI,US,CPI for December 2014,https://www.bls.gov/news.release/archives/cpi_01162015.htm
+2015-01-28,FOMC,US,Scheduled meeting Jan 27-28 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-02-03,RBI_POLICY,IN,Sixth Bi-monthly Monetary Policy Statement 2014-15,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=33144
+2015-02-26,US_CPI,US,CPI for January 2015,https://www.bls.gov/news.release/archives/cpi_02262015.htm
+2015-03-04,RBI_POLICY,IN,Unscheduled repo rate cut,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=33372
+2015-03-18,FOMC,US,Scheduled meeting Mar 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-03-24,US_CPI,US,CPI for February 2015,https://www.bls.gov/news.release/archives/cpi_03242015.htm
+2015-04-07,RBI_POLICY,IN,First Bi-monthly Monetary Policy Statement 2015-16,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=33628
+2015-04-17,US_CPI,US,CPI for March 2015,https://www.bls.gov/news.release/archives/cpi_04172015.htm
+2015-04-29,FOMC,US,Scheduled meeting Apr 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-05-22,US_CPI,US,CPI for April 2015,https://www.bls.gov/news.release/archives/cpi_05222015.htm
+2015-06-02,RBI_POLICY,IN,Second Bi-monthly Monetary Policy Statement 2015-16,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=34073
+2015-06-17,FOMC,US,Scheduled meeting Jun 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-06-18,US_CPI,US,CPI for May 2015,https://www.bls.gov/news.release/archives/cpi_06182015.htm
+2015-07-17,US_CPI,US,CPI for June 2015,https://www.bls.gov/news.release/archives/cpi_07172015.htm
+2015-07-29,FOMC,US,Scheduled meeting Jul 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-08-04,RBI_POLICY,IN,Third Bi-monthly Monetary Policy Statement 2015-16,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=34614
+2015-08-19,US_CPI,US,CPI for July 2015,https://www.bls.gov/news.release/archives/cpi_08192015.htm
+2015-09-16,US_CPI,US,CPI for August 2015,https://www.bls.gov/news.release/archives/cpi_09162015.htm
+2015-09-17,FOMC,US,Scheduled meeting Sep 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-09-29,RBI_POLICY,IN,Fourth Bi-monthly Monetary Policy Statement 2015-16,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=35087
+2015-10-15,US_CPI,US,CPI for September 2015,https://www.bls.gov/news.release/archives/cpi_10152015.htm
+2015-10-28,FOMC,US,Scheduled meeting Oct 27-28 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2015-11-17,US_CPI,US,CPI for October 2015,https://www.bls.gov/news.release/archives/cpi_11172015.htm
+2015-12-01,RBI_POLICY,IN,Fifth Bi-monthly Monetary Policy Statement 2015-16,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=35595
+2015-12-15,US_CPI,US,CPI for November 2015,https://www.bls.gov/news.release/archives/cpi_12152015.htm
+2015-12-16,FOMC,US,Scheduled meeting Dec 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2015.htm
+2016-01-20,US_CPI,US,CPI for December 2015,https://www.bls.gov/news.release/archives/cpi_01202016.htm
+2016-01-27,FOMC,US,Scheduled meeting Jan 26-27 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-02-02,RBI_POLICY,IN,Sixth Bi-monthly Monetary Policy Statement 2015-16,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=36124
+2016-02-19,US_CPI,US,CPI for January 2016,https://www.bls.gov/news.release/archives/cpi_02192016.htm
+2016-03-16,FOMC,US,Scheduled meeting Mar 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-03-16,US_CPI,US,CPI for February 2016,https://www.bls.gov/news.release/archives/cpi_03162016.htm
+2016-04-05,RBI_POLICY,IN,First Bi-monthly Monetary Policy Statement 2016-17,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=36654
+2016-04-14,US_CPI,US,CPI for March 2016,https://www.bls.gov/news.release/archives/cpi_04142016.htm
+2016-04-27,FOMC,US,Scheduled meeting Apr 26-27 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-05-17,US_CPI,US,CPI for April 2016,https://www.bls.gov/news.release/archives/cpi_05172016.htm
+2016-06-07,RBI_POLICY,IN,Second Bi-monthly Monetary Policy Statement 2016-17,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=37151
+2016-06-15,FOMC,US,Scheduled meeting Jun 14-15 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-06-16,US_CPI,US,CPI for May 2016,https://www.bls.gov/news.release/archives/cpi_06162016.htm
+2016-07-15,US_CPI,US,CPI for June 2016,https://www.bls.gov/news.release/archives/cpi_07152016.htm
+2016-07-27,FOMC,US,Scheduled meeting Jul 26-27 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-08-09,RBI_POLICY,IN,Third Bi-monthly Monetary Policy Statement 2016-17,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=37734
+2016-08-16,US_CPI,US,CPI for July 2016,https://www.bls.gov/news.release/archives/cpi_08162016.htm
+2016-09-16,US_CPI,US,CPI for August 2016,https://www.bls.gov/news.release/archives/cpi_09162016.htm
+2016-09-21,FOMC,US,Scheduled meeting Sep 20-21 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-10-04,RBI_MPC,IN,First MPC resolution (bi-monthly),https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=38224
+2016-10-18,US_CPI,US,CPI for September 2016,https://www.bls.gov/news.release/archives/cpi_10182016.htm
+2016-11-02,FOMC,US,Scheduled meeting Nov 1-2 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-11-17,US_CPI,US,CPI for October 2016,https://www.bls.gov/news.release/archives/cpi_11172016.htm
+2016-12-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=38818
+2016-12-14,FOMC,US,Scheduled meeting Dec 13-14 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm
+2016-12-15,US_CPI,US,CPI for November 2016,https://www.bls.gov/news.release/archives/cpi_12152016.htm
+2017-01-18,US_CPI,US,CPI for December 2016,https://www.bls.gov/news.release/archives/cpi_01182017.htm
+2017-02-01,FOMC,US,Scheduled meeting Jan 31-Feb 1 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-02-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=39505
+2017-02-15,US_CPI,US,CPI for January 2017,https://www.bls.gov/news.release/archives/cpi_02152017.htm
+2017-03-15,FOMC,US,Scheduled meeting Mar 14-15 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-03-15,US_CPI,US,CPI for February 2017,https://www.bls.gov/news.release/archives/cpi_03152017.htm
+2017-04-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=40069
+2017-04-14,US_CPI,US,CPI for March 2017,https://www.bls.gov/news.release/archives/cpi_04142017.htm
+2017-05-03,FOMC,US,Scheduled meeting May 2-3 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-05-12,US_CPI,US,CPI for April 2017,https://www.bls.gov/news.release/archives/cpi_05122017.htm
+2017-06-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=40685
+2017-06-14,FOMC,US,Scheduled meeting Jun 13-14 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-06-14,US_CPI,US,CPI for May 2017,https://www.bls.gov/news.release/archives/cpi_06142017.htm
+2017-07-14,US_CPI,US,CPI for June 2017,https://www.bls.gov/news.release/archives/cpi_07142017.htm
+2017-07-26,FOMC,US,Scheduled meeting Jul 25-26 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-08-02,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=41256
+2017-08-11,US_CPI,US,CPI for July 2017,https://www.bls.gov/news.release/archives/cpi_08112017.htm
+2017-09-14,US_CPI,US,CPI for August 2017,https://www.bls.gov/news.release/archives/cpi_09142017.htm
+2017-09-20,FOMC,US,Scheduled meeting Sep 19-20 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-10-04,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=41852
+2017-10-13,US_CPI,US,CPI for September 2017,https://www.bls.gov/news.release/archives/cpi_10132017.htm
+2017-11-01,FOMC,US,Scheduled meeting Oct 31-Nov 1 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-11-15,US_CPI,US,CPI for October 2017,https://www.bls.gov/news.release/archives/cpi_11152017.htm
+2017-12-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=42476
+2017-12-13,FOMC,US,Scheduled meeting Dec 12-13 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2017.htm
+2017-12-13,US_CPI,US,CPI for November 2017,https://www.bls.gov/news.release/archives/cpi_12132017.htm
+2018-01-12,US_CPI,US,CPI for December 2017,https://www.bls.gov/news.release/archives/cpi_01122018.htm
+2018-01-31,FOMC,US,Scheduled meeting Jan 30-31 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-02-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=43078
+2018-02-14,US_CPI,US,CPI for January 2018,https://www.bls.gov/news.release/archives/cpi_02142018.htm
+2018-03-13,US_CPI,US,CPI for February 2018,https://www.bls.gov/news.release/archives/cpi_03132018.htm
+2018-03-21,FOMC,US,Scheduled meeting Mar 20-21 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-04-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=43573
+2018-04-11,US_CPI,US,CPI for March 2018,https://www.bls.gov/news.release/archives/cpi_04112018.htm
+2018-05-02,FOMC,US,Scheduled meeting May 1-2 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-05-10,US_CPI,US,CPI for April 2018,https://www.bls.gov/news.release/archives/cpi_05102018.htm
+2018-06-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=44125
+2018-06-12,US_CPI,US,CPI for May 2018,https://www.bls.gov/news.release/archives/cpi_06122018.htm
+2018-06-13,FOMC,US,Scheduled meeting Jun 12-13 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-07-12,US_CPI,US,CPI for June 2018,https://www.bls.gov/news.release/archives/cpi_07122018.htm
+2018-08-01,FOMC,US,Scheduled meeting Jul 31-Aug 1 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-08-01,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=44636
+2018-08-10,US_CPI,US,CPI for July 2018,https://www.bls.gov/news.release/archives/cpi_08102018.htm
+2018-09-13,US_CPI,US,CPI for August 2018,https://www.bls.gov/news.release/archives/cpi_09132018.htm
+2018-09-26,FOMC,US,Scheduled meeting Sep 25-26 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-10-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=45152
+2018-10-11,US_CPI,US,CPI for September 2018,https://www.bls.gov/news.release/archives/cpi_10112018.htm
+2018-11-08,FOMC,US,Scheduled meeting Nov 7-8 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2018-11-14,US_CPI,US,CPI for October 2018,https://www.bls.gov/news.release/archives/cpi_11142018.htm
+2018-12-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=45656
+2018-12-12,US_CPI,US,CPI for November 2018,https://www.bls.gov/news.release/archives/cpi_12122018.htm
+2018-12-19,FOMC,US,Scheduled meeting Dec 18-19 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2018.htm
+2019-01-11,US_CPI,US,CPI for December 2018,https://www.bls.gov/news.release/archives/cpi_01112019.htm
+2019-01-30,FOMC,US,Scheduled meeting Jan 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-02-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=46235
+2019-02-13,US_CPI,US,CPI for January 2019,https://www.bls.gov/news.release/archives/cpi_02132019.htm
+2019-03-12,US_CPI,US,CPI for February 2019,https://www.bls.gov/news.release/archives/cpi_03122019.htm
+2019-03-20,FOMC,US,Scheduled meeting Mar 19-20 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-04-04,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=46722
+2019-04-10,US_CPI,US,CPI for March 2019,https://www.bls.gov/news.release/archives/cpi_04102019.htm
+2019-05-01,FOMC,US,Scheduled meeting Apr 30-May 1 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-05-10,US_CPI,US,CPI for April 2019,https://www.bls.gov/news.release/archives/cpi_05102019.htm
+2019-06-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=47225
+2019-06-12,US_CPI,US,CPI for May 2019,https://www.bls.gov/news.release/archives/cpi_06122019.htm
+2019-06-19,FOMC,US,Scheduled meeting Jun 18-19 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-07-11,US_CPI,US,CPI for June 2019,https://www.bls.gov/news.release/archives/cpi_07112019.htm
+2019-07-31,FOMC,US,Scheduled meeting Jul 30-31 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-08-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=47818
+2019-08-13,US_CPI,US,CPI for July 2019,https://www.bls.gov/news.release/archives/cpi_08132019.htm
+2019-09-12,US_CPI,US,CPI for August 2019,https://www.bls.gov/news.release/archives/cpi_09122019.htm
+2019-09-18,FOMC,US,Scheduled meeting Sep 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-10-04,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=48319
+2019-10-10,US_CPI,US,CPI for September 2019,https://www.bls.gov/news.release/archives/cpi_10102019.htm
+2019-10-11,FOMC,US,Unscheduled meeting Oct 4 statement released Oct 11,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-10-30,FOMC,US,Scheduled meeting Oct 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-11-13,US_CPI,US,CPI for October 2019,https://www.bls.gov/news.release/archives/cpi_11132019.htm
+2019-12-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=48802
+2019-12-11,FOMC,US,Scheduled meeting Dec 10-11 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2019.htm
+2019-12-11,US_CPI,US,CPI for November 2019,https://www.bls.gov/news.release/archives/cpi_12112019.htm
+2020-01-14,US_CPI,US,CPI for December 2019,https://www.bls.gov/news.release/archives/cpi_01142020.htm
+2020-01-29,FOMC,US,Scheduled meeting Jan 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-02-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=49342
+2020-02-13,US_CPI,US,CPI for January 2020,https://www.bls.gov/news.release/archives/cpi_02132020.htm
+2020-03-03,FOMC,US,Unscheduled meeting Mar 2 statement released Mar 3,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-03-11,US_CPI,US,CPI for February 2020,https://www.bls.gov/news.release/archives/cpi_03112020.htm
+2020-03-15,FOMC,US,Unscheduled meeting Mar 15 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-03-23,FOMC,US,Unscheduled notation vote statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-03-27,RBI_MPC,IN,Off-cycle MPC resolution repo cut,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=49581
+2020-04-10,US_CPI,US,CPI for March 2020,https://www.bls.gov/news.release/archives/cpi_04102020.htm
+2020-04-29,FOMC,US,Scheduled meeting Apr 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-05-12,US_CPI,US,CPI for April 2020,https://www.bls.gov/news.release/archives/cpi_05122020.htm
+2020-05-22,RBI_MPC,IN,Off-cycle MPC resolution repo cut,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=49843
+2020-06-10,FOMC,US,Scheduled meeting Jun 9-10 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-06-10,US_CPI,US,CPI for May 2020,https://www.bls.gov/news.release/archives/cpi_06102020.htm
+2020-07-14,US_CPI,US,CPI for June 2020,https://www.bls.gov/news.release/archives/cpi_07142020.htm
+2020-07-29,FOMC,US,Scheduled meeting Jul 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-08-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=50175
+2020-08-12,US_CPI,US,CPI for July 2020,https://www.bls.gov/news.release/archives/cpi_08122020.htm
+2020-09-11,US_CPI,US,CPI for August 2020,https://www.bls.gov/news.release/archives/cpi_09112020.htm
+2020-09-16,FOMC,US,Scheduled meeting Sep 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-10-09,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=50479
+2020-10-13,US_CPI,US,CPI for September 2020,https://www.bls.gov/news.release/archives/cpi_10132020.htm
+2020-11-05,FOMC,US,Scheduled meeting Nov 4-5 statement,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2020-11-12,US_CPI,US,CPI for October 2020,https://www.bls.gov/news.release/archives/cpi_11122020.htm
+2020-12-04,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=50747
+2020-12-10,US_CPI,US,CPI for November 2020,https://www.bls.gov/news.release/archives/cpi_12102020.htm
+2020-12-16,FOMC,US,Scheduled meeting Dec 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomchistorical2020.htm
+2021-01-13,US_CPI,US,CPI for December 2020,https://www.bls.gov/news.release/archives/cpi_01132021.htm
+2021-01-27,FOMC,US,Scheduled meeting Jan 26-27 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-02-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=51077
+2021-02-10,US_CPI,US,CPI for January 2021,https://www.bls.gov/news.release/archives/cpi_02102021.htm
+2021-03-10,US_CPI,US,CPI for February 2021,https://www.bls.gov/news.release/archives/cpi_03102021.htm
+2021-03-17,FOMC,US,Scheduled meeting Mar 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-04-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=51381
+2021-04-13,US_CPI,US,CPI for March 2021,https://www.bls.gov/news.release/archives/cpi_04132021.htm
+2021-04-28,FOMC,US,Scheduled meeting Apr 27-28 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-05-12,US_CPI,US,CPI for April 2021,https://www.bls.gov/news.release/archives/cpi_05122021.htm
+2021-06-04,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=51683
+2021-06-10,US_CPI,US,CPI for May 2021,https://www.bls.gov/news.release/archives/cpi_06102021.htm
+2021-06-16,FOMC,US,Scheduled meeting Jun 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-07-13,US_CPI,US,CPI for June 2021,https://www.bls.gov/news.release/archives/cpi_07132021.htm
+2021-07-28,FOMC,US,Scheduled meeting Jul 27-28 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-08-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=52011
+2021-08-11,US_CPI,US,CPI for July 2021,https://www.bls.gov/news.release/archives/cpi_08112021.htm
+2021-09-14,US_CPI,US,CPI for August 2021,https://www.bls.gov/news.release/archives/cpi_09142021.htm
+2021-09-22,FOMC,US,Scheduled meeting Sep 21-22 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-10-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=52366
+2021-10-13,US_CPI,US,CPI for September 2021,https://www.bls.gov/news.release/archives/cpi_10132021.htm
+2021-11-03,FOMC,US,Scheduled meeting Nov 2-3 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2021-11-10,US_CPI,US,CPI for October 2021,https://www.bls.gov/news.release/archives/cpi_11102021.htm
+2021-12-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=52687
+2021-12-10,US_CPI,US,CPI for November 2021,https://www.bls.gov/news.release/archives/cpi_12102021.htm
+2021-12-15,FOMC,US,Scheduled meeting Dec 14-15 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-01-12,US_CPI,US,CPI for December 2021,https://www.bls.gov/news.release/archives/cpi_01122022.htm
+2022-01-26,FOMC,US,Scheduled meeting Jan 25-26 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-02-10,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=53247
+2022-02-10,US_CPI,US,CPI for January 2022,https://www.bls.gov/news.release/archives/cpi_02102022.htm
+2022-03-10,US_CPI,US,CPI for February 2022,https://www.bls.gov/news.release/archives/cpi_03102022.htm
+2022-03-16,FOMC,US,Scheduled meeting Mar 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-04-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=53537
+2022-04-12,US_CPI,US,CPI for March 2022,https://www.bls.gov/news.release/archives/cpi_04122022.htm
+2022-05-04,FOMC,US,Scheduled meeting May 3-4 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-05-04,RBI_MPC,IN,Off-cycle MPC resolution repo hike,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=53652
+2022-05-11,US_CPI,US,CPI for April 2022,https://www.bls.gov/news.release/archives/cpi_05112022.htm
+2022-06-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=53832
+2022-06-10,US_CPI,US,CPI for May 2022,https://www.bls.gov/news.release/archives/cpi_06102022.htm
+2022-06-15,FOMC,US,Scheduled meeting Jun 14-15 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-07-13,US_CPI,US,CPI for June 2022,https://www.bls.gov/news.release/archives/cpi_07132022.htm
+2022-07-27,FOMC,US,Scheduled meeting Jul 26-27 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-08-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=54148
+2022-08-10,US_CPI,US,CPI for July 2022,https://www.bls.gov/news.release/archives/cpi_08102022.htm
+2022-09-13,US_CPI,US,CPI for August 2022,https://www.bls.gov/news.release/archives/cpi_09132022.htm
+2022-09-21,FOMC,US,Scheduled meeting Sep 20-21 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-09-30,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=54465
+2022-10-13,US_CPI,US,CPI for September 2022,https://www.bls.gov/news.release/archives/cpi_10132022.htm
+2022-11-02,FOMC,US,Scheduled meeting Nov 1-2 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2022-11-10,US_CPI,US,CPI for October 2022,https://www.bls.gov/news.release/archives/cpi_11102022.htm
+2022-12-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=54818
+2022-12-13,US_CPI,US,CPI for November 2022,https://www.bls.gov/news.release/archives/cpi_12132022.htm
+2022-12-14,FOMC,US,Scheduled meeting Dec 13-14 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-01-12,US_CPI,US,CPI for December 2022,https://www.bls.gov/news.release/archives/cpi_01122023.htm
+2023-02-01,FOMC,US,Scheduled meeting Jan 31-Feb 1 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-02-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=55178
+2023-02-14,US_CPI,US,CPI for January 2023,https://www.bls.gov/news.release/archives/cpi_02142023.htm
+2023-03-14,US_CPI,US,CPI for February 2023,https://www.bls.gov/news.release/archives/cpi_03142023.htm
+2023-03-22,FOMC,US,Scheduled meeting Mar 21-22 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-04-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=55472
+2023-04-12,US_CPI,US,CPI for March 2023,https://www.bls.gov/news.release/archives/cpi_04122023.htm
+2023-05-03,FOMC,US,Scheduled meeting May 2-3 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-05-10,US_CPI,US,CPI for April 2023,https://www.bls.gov/news.release/archives/cpi_05102023.htm
+2023-06-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=55814
+2023-06-13,US_CPI,US,CPI for May 2023,https://www.bls.gov/news.release/archives/cpi_06132023.htm
+2023-06-14,FOMC,US,Scheduled meeting Jun 13-14 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-07-12,US_CPI,US,CPI for June 2023,https://www.bls.gov/news.release/archives/cpi_07122023.htm
+2023-07-26,FOMC,US,Scheduled meeting Jul 25-26 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-08-10,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=56173
+2023-08-10,US_CPI,US,CPI for July 2023,https://www.bls.gov/news.release/archives/cpi_08102023.htm
+2023-09-13,US_CPI,US,CPI for August 2023,https://www.bls.gov/news.release/archives/cpi_09132023.htm
+2023-09-20,FOMC,US,Scheduled meeting Sep 19-20 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-10-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=56502
+2023-10-12,US_CPI,US,CPI for September 2023,https://www.bls.gov/news.release/archives/cpi_10122023.htm
+2023-11-01,FOMC,US,Scheduled meeting Oct 31-Nov 1 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2023-11-14,US_CPI,US,CPI for October 2023,https://www.bls.gov/news.release/archives/cpi_11142023.htm
+2023-12-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=56888
+2023-12-12,US_CPI,US,CPI for November 2023,https://www.bls.gov/news.release/archives/cpi_12122023.htm
+2023-12-13,FOMC,US,Scheduled meeting Dec 12-13 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-01-11,US_CPI,US,CPI for December 2023,https://www.bls.gov/news.release/archives/cpi_01112024.htm
+2024-01-31,FOMC,US,Scheduled meeting Jan 30-31 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-02-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=57275
+2024-02-13,US_CPI,US,CPI for January 2024,https://www.bls.gov/news.release/archives/cpi_02132024.htm
+2024-03-12,US_CPI,US,CPI for February 2024,https://www.bls.gov/news.release/archives/cpi_03122024.htm
+2024-03-20,FOMC,US,Scheduled meeting Mar 19-20 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-04-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=57637
+2024-04-10,US_CPI,US,CPI for March 2024,https://www.bls.gov/news.release/archives/cpi_04102024.htm
+2024-05-01,FOMC,US,Scheduled meeting Apr 30-May 1 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-05-15,US_CPI,US,CPI for April 2024,https://www.bls.gov/news.release/archives/cpi_05152024.htm
+2024-06-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=58050
+2024-06-12,FOMC,US,Scheduled meeting Jun 11-12 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-06-12,US_CPI,US,CPI for May 2024,https://www.bls.gov/news.release/archives/cpi_06122024.htm
+2024-07-11,US_CPI,US,CPI for June 2024,https://www.bls.gov/news.release/archives/cpi_07112024.htm
+2024-07-31,FOMC,US,Scheduled meeting Jul 30-31 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-08-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=58447
+2024-08-14,US_CPI,US,CPI for July 2024,https://www.bls.gov/news.release/archives/cpi_08142024.htm
+2024-09-11,US_CPI,US,CPI for August 2024,https://www.bls.gov/news.release/archives/cpi_09112024.htm
+2024-09-18,FOMC,US,Scheduled meeting Sep 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-10-09,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=58850
+2024-10-10,US_CPI,US,CPI for September 2024,https://www.bls.gov/news.release/archives/cpi_10102024.htm
+2024-11-07,FOMC,US,Scheduled meeting Nov 6-7 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2024-11-13,US_CPI,US,CPI for October 2024,https://www.bls.gov/news.release/archives/cpi_11132024.htm
+2024-12-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=59244
+2024-12-11,US_CPI,US,CPI for November 2024,https://www.bls.gov/news.release/archives/cpi_12112024.htm
+2024-12-18,FOMC,US,Scheduled meeting Dec 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-01-15,US_CPI,US,CPI for December 2024,https://www.bls.gov/news.release/archives/cpi_01152025.htm
+2025-01-29,FOMC,US,Scheduled meeting Jan 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-02-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=59692
+2025-02-12,US_CPI,US,CPI for January 2025,https://www.bls.gov/news.release/archives/cpi_02122025.htm
+2025-03-12,US_CPI,US,CPI for February 2025,https://www.bls.gov/news.release/archives/cpi_03122025.htm
+2025-03-19,FOMC,US,Scheduled meeting Mar 18-19 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-04-09,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=60176
+2025-04-10,US_CPI,US,CPI for March 2025,https://www.bls.gov/news.release/archives/cpi_04102025.htm
+2025-05-07,FOMC,US,Scheduled meeting May 6-7 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-05-13,US_CPI,US,CPI for April 2025,https://www.bls.gov/news.release/archives/cpi_05132025.htm
+2025-06-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=60604
+2025-06-11,US_CPI,US,CPI for May 2025,https://www.bls.gov/news.release/archives/cpi_06112025.htm
+2025-06-18,FOMC,US,Scheduled meeting Jun 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-07-15,US_CPI,US,CPI for June 2025,https://www.bls.gov/news.release/archives/cpi_07152025.htm
+2025-07-30,FOMC,US,Scheduled meeting Jul 29-30 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-08-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=60957
+2025-08-12,US_CPI,US,CPI for July 2025,https://www.bls.gov/news.release/archives/cpi_08122025.htm
+2025-09-11,US_CPI,US,CPI for August 2025,https://www.bls.gov/news.release/archives/cpi_09112025.htm
+2025-09-17,FOMC,US,Scheduled meeting Sep 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-10-01,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=61332
+2025-10-24,US_CPI,US,CPI for September 2025 (delayed),https://www.bls.gov/news.release/archives/cpi_10242025.htm
+2025-10-29,FOMC,US,Scheduled meeting Oct 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-12-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=61749
+2025-12-10,FOMC,US,Scheduled meeting Dec 9-10 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2025-12-18,US_CPI,US,CPI for November 2025 (delayed),https://www.bls.gov/news.release/archives/cpi_12182025.htm
+2026-01-13,US_CPI,US,CPI for December 2025,https://www.bls.gov/news.release/archives/cpi_01132026.htm
+2026-01-28,FOMC,US,Scheduled meeting Jan 27-28 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-02-06,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=62169
+2026-02-13,US_CPI,US,CPI for January 2026 (delayed),https://www.bls.gov/news.release/archives/cpi_02132026.htm
+2026-03-11,US_CPI,US,CPI for February 2026,https://www.bls.gov/news.release/archives/cpi_03112026.htm
+2026-03-18,FOMC,US,Scheduled meeting Mar 17-18 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-04-08,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=62514
+2026-04-10,US_CPI,US,CPI for March 2026,https://www.bls.gov/news.release/archives/cpi_04102026.htm
+2026-04-29,FOMC,US,Scheduled meeting Apr 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-05-12,US_CPI,US,CPI for April 2026,https://www.bls.gov/news.release/archives/cpi_05122026.htm
+2026-06-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=62863
+2026-06-10,US_CPI,US,CPI for May 2026,https://www.bls.gov/news.release/archives/cpi_06102026.htm
+2026-06-17,FOMC,US,Scheduled meeting Jun 16-17 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-07-14,US_CPI,US,CPI for June 2026,https://www.bls.gov/news.release/archives/cpi_07142026.htm
+2026-07-29,FOMC,US,Scheduled meeting Jul 28-29 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-08-05,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63287
+2026-08-12,US_CPI,US,CPI for July 2026,https://www.bls.gov/news.release/archives/cpi_08122026.htm
+2026-09-11,US_CPI,US,CPI for August 2026,https://www.bls.gov/news.release/archives/cpi_09112026.htm
+2026-09-16,FOMC,US,Scheduled meeting Sep 15-16 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-10-07,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63742
+2026-10-14,US_CPI,US,CPI for September 2026,https://www.bls.gov/news.release/archives/cpi_10142026.htm
+2026-10-28,FOMC,US,Scheduled meeting Oct 27-28 statement,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-11-10,US_CPI,US,CPI for October 2026,https://www.bls.gov/news.release/archives/cpi_11102026.htm
+2026-12-04,RBI_MPC,IN,Bi-monthly MPC resolution,https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=64116
+2026-12-09,FOMC,US,Scheduled meeting Dec 8-9 statement with SEP,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2026-12-10,US_CPI,US,CPI for November 2026,https://www.bls.gov/schedule/2026/home.htm
+2027-01-13,US_CPI,US,CPI for December 2026,https://www.bls.gov/schedule/2027/home.htm
+2027-01-27,FOMC,US,Scheduled meeting Jan 26-27 statement tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-02-05,RBI_MPC,IN,Scheduled MPC meeting Feb 3-5 2027 (not yet held),https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=62422
+2027-02-11,US_CPI,US,CPI for January 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-03-10,US_CPI,US,CPI for February 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-03-17,FOMC,US,Scheduled meeting Mar 16-17 statement with SEP tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-04-13,US_CPI,US,CPI for March 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-04-28,FOMC,US,Scheduled meeting Apr 27-28 statement tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-05-12,US_CPI,US,CPI for April 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-06-09,FOMC,US,Scheduled meeting Jun 8-9 statement with SEP tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-06-10,US_CPI,US,CPI for May 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-07-14,US_CPI,US,CPI for June 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-07-28,FOMC,US,Scheduled meeting Jul 27-28 statement tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-08-11,US_CPI,US,CPI for July 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-09-14,US_CPI,US,CPI for August 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-09-15,FOMC,US,Scheduled meeting Sep 14-15 statement with SEP tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-10-14,US_CPI,US,CPI for September 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-11-10,US_CPI,US,CPI for October 2027,https://www.bls.gov/schedule/2027/home.htm
+2027-11-17,FOMC,US,Scheduled meeting Nov 16-17 statement with SEP tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+2027-12-10,US_CPI,US,CPI for November 2027,https://www.bls.gov/schedule/2027/home.htm
+2028-01-26,FOMC,US,Scheduled meeting Jan 25-26 statement tentative,https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm

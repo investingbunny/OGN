@@ -14,7 +14,7 @@ vollib>=1.0.11
 requests>=2.34.2          # supports chardet 7.x alongside urllib3 2.x
 beautifulsoup4
 lxml
-yfinance                 # GLD/SLV daily closes in OGN v2.0-download.py
+yfinance                 # Yahoo daily closes (GLD/SLV, pillar FX, indices, futures) in OGN v2.0-download.py
 selenium                 # only needed for OGN v2.0-download.py headless browser fallback
 
 # ── Visualisation ──────────────────────────────────────────────
