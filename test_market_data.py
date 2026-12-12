@@ -1110,19 +1110,124 @@ class MarketRegimePillarTests(unittest.TestCase):
         with patch.object(self.downloader, '_download_file', return_value=None):
             self.assertIsNone(self.downloader.download_gift_nifty(recent))
 
-    def test_fii_dii_payload_gives_six_series_and_an_inconsistent_net_is_rejected(self):
-        payload = [{'buyValue': '15314.1', 'category': 'DII', 'date': '11-Dec-2026',
-                    'netValue': '1272.32', 'sellValue': '14041.78'},
-                   {'buyValue': '13120.61', 'category': 'FII/FPI', 'date': '11-Dec-2026',
-                    'netValue': '-444.45', 'sellValue': '13565.06'}]
-        frame = self.rules._parse_fii_dii(json.dumps(payload).encode())
-        values = dict(zip(frame['Symbol'], frame['Value']))
-        self.assertEqual(sorted(values), ['DIIBUY', 'DIINET', 'DIISELL', 'FIIBUY', 'FIINET', 'FIISELL'])
-        self.assertEqual(values['FIINET'], -444.45)
-        self.assertEqual(set(frame['Date']), {pd.Timestamp('2026-12-11')})
-        payload[1]['netValue'] = '444.45'
-        with self.assertRaisesRegex(self.module.DownloadFailedError, 'buy minus sell'):
-            self.rules._parse_fii_dii(json.dumps(payload).encode())
+    def test_dalalos_rows_give_six_series_and_leave_out_bad_days(self):
+        def row(date, fii, dii, source='nse'):
+            return {'trade_date': date, 'segment': 'cash', 'source': source,
+                    **dict(zip(('fii_buy', 'fii_sell', 'fii_net'), fii)),
+                    **dict(zip(('dii_buy', 'dii_sell', 'dii_net'), dii))}
+        rows = [row('2006-04-04', (2061.4, 1964.99, 96.41), (None, None, None), 'moneycontrol'),
+                row('2007-05-28', (3.0, 1.0, 2.0), (1077.57, 1002.83, 46.94), 'moneycontrol'),
+                row('2026-12-11', (13120.61, 13565.06, -444.45), (15314.1, 14041.78, 1272.32))]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            frame = self.rules._parse_fii_dii(rows)
+        self.assertEqual(frame.groupby('Symbol').size().to_dict(),
+                         {'FIIBUY': 3, 'FIISELL': 3, 'FIINET': 3, 'DIIBUY': 1, 'DIISELL': 1, 'DIINET': 1})
+        latest = frame[frame['Date'] == pd.Timestamp('2026-12-11')]
+        self.assertEqual(dict(zip(latest['Symbol'], latest['Value']))['FIINET'], -444.45)
+        self.assertEqual(set(latest['Source']), {'DalalOS (NSE)'})
+        self.assertEqual(set(frame.loc[frame['Date'] < pd.Timestamp('2026-01-01'), 'Source']),
+                         {'DalalOS (Moneycontrol)'})
+        self.assertIn('2007-05-28 DII: net 46.94 is not buy 1,077.57 minus sell 1,002.83',
+                      output.getvalue())
+        with self.assertRaisesRegex(self.module.DownloadFailedError, 'Unexpected DalalOS'):
+            self.rules._parse_fii_dii([{'trade_date': '2026-12-11', 'fiiBuy': 1.0}])
+
+    def test_fii_dii_windows_grow_the_stored_stretch_without_gaps(self):
+        module, one_day = self.module, datetime.timedelta(days=1)
+        saturday = datetime.datetime(2026, 12, 12, 14, 30, tzinfo=module.IST)
+
+        def stored(first, last, source='DalalOS (NSE)'):
+            frame = self.rules._macro_normalize(pd.DataFrame(
+                {'Date': pd.bdate_range(first, last), 'Value': 1.0, 'Source': source}))
+            return {symbol: frame for symbol in module.FIIDII_SYMBOLS}
+
+        windows = self.rules._fii_dii_windows({}, saturday)
+        self.assertEqual(len(windows), 21)
+        self.assertEqual(windows[0], (DAY(2025, 12, 12), DAY(2026, 12, 12)))
+        self.assertEqual(windows[-1][0], module.FIIDII_HISTORY_START)
+        self.assertTrue(all(older[1] == newer[0] - one_day for newer, older in zip(windows, windows[1:])))
+        self.assertEqual(max((end - start).days + 1 for start, end in windows), 366)
+        # Newer days first, from the overlap, then older days newest first.
+        windows = self.rules._fii_dii_windows(stored('2020-01-01', '2026-12-10'), saturday)
+        self.assertEqual(windows[:2], [(DAY(2026, 11, 30), DAY(2026, 12, 12)),
+                                       (DAY(2018, 12, 31), DAY(2019, 12, 31))])
+        self.assertEqual(windows[-1][0], module.FIIDII_HISTORY_START)
+        # Friday's release is held: nothing to fetch on Saturday, or before Monday's release.
+        # A history lacking only its first days DalalOS cannot give is complete too.
+        complete = stored('2006-04-06', '2026-12-11')
+        self.assertEqual(self.rules._fii_dii_windows(complete, saturday), [])
+        monday = datetime.datetime(2026, 12, 14, 20, 0, tzinfo=module.IST)
+        self.assertEqual(self.rules._fii_dii_windows(complete, monday), [])
+        self.assertEqual(self.rules._fii_dii_windows(complete, monday.replace(hour=21)),
+                         [(DAY(2026, 12, 1), DAY(2026, 12, 14))])
+        # Rows the NSE latest-day download stored are not DalalOS history.
+        self.assertEqual(len(self.rules._fii_dii_windows(stored('2026-12-01', '2026-12-11', 'NSE'), saturday)), 21)
+        # One DII file rebuilt only back to 2021 (a stopped rebuild): its older days keep coming.
+        partial = dict(complete, DIIBUY=stored('2021-11-17', '2026-12-11')['DIIBUY'])
+        windows = self.rules._fii_dii_windows(partial, saturday)
+        self.assertEqual((windows[0], windows[-1][0]),
+                         ((DAY(2020, 11, 16), DAY(2021, 11, 16)), module.FIIDII_DII_START))
+
+    def test_fii_dii_backfill_stopped_by_the_quota_resumes_without_gaps(self):
+        module, calls = self.module, []
+        today = datetime.datetime.now(module.IST).date()
+        start = today - datetime.timedelta(days=800)
+
+        class Response:
+            def __init__(self, status, body, credits=None):
+                self.status_code, self.text, self._body = status, json.dumps(body), body
+                self.headers = {} if credits is None else {'X-DalalOS-Credits-Charged': str(credits)}
+
+            def json(self):
+                return self._body
+
+        def dalalos(url, params, headers, timeout):
+            calls.append((params['from'], params['to']))
+            self.assertEqual(headers['Authorization'], 'Bearer isk_live_test')
+            if len(calls) == 3:
+                return Response(402, {'status': 'error', 'reason_code': 'quota_exceeded',
+                                      'error': 'Monthly REST quota exhausted'})
+            results = [{'trade_date': f'{day:%Y-%m-%d}', 'segment': 'cash', 'source': 'nse',
+                        'fii_buy': 3.0, 'fii_sell': 1.0, 'fii_net': 2.0,
+                        'dii_buy': 1.0, 'dii_sell': 2.0, 'dii_net': -1.0}
+                       for day in pd.bdate_range(params['from'], params['to'])]
+            return Response(200, {'status': 'success', 'data': {'results': results, 'has_more': False}}, 1)
+
+        with patch.object(module, 'MACRO_PROCESSED', self.root), \
+                patch.object(module, 'FIIDII_HISTORY_START', start), \
+                patch.object(module.requests, 'get', side_effect=dalalos), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with patch.dict(os.environ, {'DALALOS_API_KEY': ''}):
+                self.downloader.update_fii_dii_activity()
+            self.assertIn('Not updated: set DALALOS_API_KEY', output.getvalue())
+            with patch.dict(os.environ, {'DALALOS_API_KEY': 'isk_live_pasted\nacross_lines'}):
+                self.downloader.update_fii_dii_activity()
+            self.assertNotIn('isk_live_pasted', output.getvalue())
+            self.assertEqual(calls, [])
+            newest = pd.bdate_range(end=today, periods=1)[0].date()
+            self.downloader._macro_write('FIINET', pd.DataFrame(
+                {'Date': [newest], 'Value': [99.0], 'Source': 'NSE'}), None)
+            (self.root / 'DIIBUY.parquet').write_bytes(b'not parquet')
+            with patch.dict(os.environ, {'DALALOS_API_KEY': 'isk_live_test'}):
+                self.downloader.update_fii_dii_activity()
+                self.assertEqual(calls, [])
+                self.assertIn('[DIIBUY] Stored file unreadable', output.getvalue())
+                (self.root / 'DIIBUY.parquet').unlink()
+                self.downloader.update_fii_dii_activity()
+                self.assertEqual(len(calls), 3)
+                self.assertIn('quota_exceeded', output.getvalue())
+                self.assertIn('DalalOS credits used: 2.', output.getvalue())
+                self.downloader.update_fii_dii_activity()
+                self.assertEqual((len(calls), calls[3][0]), (4, start.isoformat()))
+                self.downloader.update_fii_dii_activity()
+                self.assertEqual(len(calls), 4)
+                self.assertIn('Up to date through', output.getvalue())
+        expected = [day.date() for day in pd.bdate_range(start, today)]
+        for symbol in module.FIIDII_SYMBOLS:
+            frame = pd.read_parquet(self.root / f'{symbol}.parquet')
+            self.assertEqual(frame['Date'].tolist(), expected)
+            self.assertEqual(set(frame['Source']), {'DalalOS (NSE)'})
+        self.assertEqual(pd.read_parquet(self.root / 'FIINET.parquet')['Value'].iloc[-1], 2.0)
 
     def test_holiday_refresh_replaces_only_the_segment_years_it_lists(self):
         payload = {'CM': [{'tradingDate': '04-Mar-2026', 'weekDay': 'Wednesday', 'description': 'Holi'}],
@@ -1175,17 +1280,16 @@ class MarketRegimePillarTests(unittest.TestCase):
         self.assertEqual(stored, {'NSEADV': [1], 'NSEDEC': [1], 'NSEUNCH': [1], 'NSEADR': [1.0]})
 
     def test_latest_day_history_is_kept_when_the_stored_file_cannot_be_read(self):
-        payload = [{'buyValue': '10', 'category': 'FII/FPI', 'date': '11-Dec-2026',
-                    'netValue': '-5', 'sellValue': '15'}]
-        latest = self.rules._parse_fii_dii(json.dumps(payload).encode())
+        latest = pd.DataFrame({'Date': [pd.Timestamp('2026-12-11')], 'Symbol': 'IN10Y',
+                               'Value': [6.51], 'Unit': 'Percent', 'Source': 'CCIL'})
         with patch.object(self.module, 'MACRO_PROCESSED', self.root), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            self.downloader._macro_write('FIINET', pd.DataFrame({
+            self.downloader._macro_write('IN10Y', pd.DataFrame({
                 'Date': [DAY(2026, 12, 9), DAY(2026, 12, 10)], 'Value': [1.0, 2.0]}), None)
-            saved = (self.root / 'FIINET.parquet').read_bytes()
+            saved = (self.root / 'IN10Y.parquet').read_bytes()
             with patch.object(self.module.pd, 'read_parquet', side_effect=OSError('file locked')):
-                self.downloader._write_latest_rows(latest[latest['Symbol'] == 'FIINET'])
-        self.assertEqual((self.root / 'FIINET.parquet').read_bytes(), saved)
+                self.downloader._write_latest_rows(latest)
+        self.assertEqual((self.root / 'IN10Y.parquet').read_bytes(), saved)
         self.assertIn('stored data retained', output.getvalue())
 
     def test_unreadable_event_calendar_copy_is_rewritten_from_the_csv(self):

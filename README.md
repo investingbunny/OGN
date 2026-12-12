@@ -6,6 +6,8 @@ NSE/macro downloads, zstd Parquet storage, Python loaders and technical/volatili
 
 Python 3.10+; dependencies: [requirements.txt](requirements.txt). TA-Lib, trendln, stocktrends,
 pandas-ta-classic and swingtrend are optional; py5paisa and pyotp are needed only for `--live`.
+FII/DII flows need a free DalalOS key in `DALALOS_API_KEY`
+([Pillar 1](#pillar-1-participant-positioning--institutional-flows)).
 
 ```powershell
 pip install -r requirements.txt
@@ -660,7 +662,7 @@ the `poi`/`gift` categories. Comment out an entry to skip it. Macro-schema symbo
 <details>
 <summary>Sources, history and limits per pillar</summary>
 
-**Latest-day sources** (FII/DII, `IN10Y`, GIFT Nifty quotes, NSE holidays) store what the source
+**Latest-day sources** (`IN10Y`, GIFT Nifty quotes, NSE holidays) store what the source
 shows when the downloader runs: their history starts with your first run, and a day no run sees
 stays missing. A stored file of theirs that cannot be read (e.g. an online-only file that fails to
 download) is left untouched and reported, never rebuilt from the latest day alone. The first normal
@@ -672,10 +674,29 @@ raw day once for breadth (online-only files download once).
 | Data | Stored as | Source / history |
 |---|---|---|
 | F&O participant-wise open interest, contracts | `ParticipantOI\Processed\` `Client`, `DII`, `FII`, `Pro`, `TOTAL` | NSE archive `fao_participant_oi_DDMMYYYY.csv`, 2 Jan 2012 onward |
-| FII/FPI and DII cash activity, Rs crore | `FIIBUY`, `FIISELL`, `FIINET`, `DIIBUY`, `DIISELL`, `DIINET` | NSE `api/fiidiiTradeReact` (NSE, BSE and MSEI combined), latest day only |
+| FII/FPI and DII cash activity, Rs crore | `FIIBUY`, `FIISELL`, `FIINET`, `DIIBUY`, `DIISELL`, `DIINET` | [DalalOS](https://dalalos.in/guides/fii-dii-data-download) `/v1/market-fii-dii-flow`: NSE's provisional daily release, FII from 4 Apr 2006, DII from 16 Apr 2007 |
 
 Open interest: long/short index and stock futures, index and stock call/put options, totals. A file
-titled with another date is not stored. FII/DII days are rejected when net is not buy minus sell.
+titled with another date is not stored.
+
+FII/DII needs a free DalalOS API key from [dalalos.in/dashboard/keys](https://dalalos.in/dashboard/keys)
+in the `DALALOS_API_KEY` environment variable. Run `setx DALALOS_API_KEY "isk_live_..."` once, then
+open a new terminal, or restart VS Code if you run from its terminal. Without a key the step is
+skipped with a message. The flows are for your own analysis; DalalOS does not allow republishing them.
+
+- **Credits:** every call costs one credit, even when it returns no rows; the free plan has 50 a month.
+  The first run backfills in 21 calls of up to 366 days each. After that a run makes at most one call,
+  and none once the newest day is stored: a trading day's figures are fetched from 21:00 IST that day.
+  Calls on NSE holidays find nothing new.
+- **Interrupted runs:** if the month's credits run out (HTTP 402) or a call fails, what was fetched is
+  kept and the next run carries on without gaps. Each later call also re-reads the previous 10 days,
+  which picks up revisions.
+- **Rows:** `Source` is `DalalOS (NSE)` from 7 July 2026 and `DalalOS (Moneycontrol)` before. Weekend
+  special sessions such as Budget day and Muhurat trading are kept. A day whose net is not buy minus
+  sell, such as DII on 28 May 2007, is left out and reported. DalalOS's rows replace the latest-day
+  rows the earlier NSE download stored; 11 Dec 2026 matched NSE exactly.
+- **Rebuilding:** an unreadable FII/DII file stops the step without spending credits. Deleting any of
+  the six files makes the next run download the whole history again (about 21 credits).
 
 ### Pillar 2: Currency & Domestic Liquidity
 

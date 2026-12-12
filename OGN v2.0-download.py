@@ -7,7 +7,7 @@ Author: Hariram (Modernized from original OGN v2.0)
 This script downloads Equity (CM), Derivatives (FO), and Indices data from the NSE website.
 It supports both legacy archive formats and the new UDiFF format (from January 2024).
 It also refreshes macro and market-regime pillar sources (FRED, Yahoo Finance, FBIL, BIS,
-CCIL, NSE IX and NSE's FII/DII, holiday and participant open-interest reports).
+CCIL, NSE IX, DalalOS FII/DII flows, and NSE's holiday and participant open-interest reports).
 Data is stored in Parquet format for optimal space and performance.
 """
 
@@ -382,14 +382,30 @@ BIS_SERIES = [
     },
 ]
 
+# Pillar 1: FII/FPI and DII cash-market activity (Rs crore) from the DalalOS REST API, which
+# keeps NSE's provisional daily release from 4 April 2006 (DII from 16 April 2007). It needs a
+# free key in the DALALOS_API_KEY environment variable; every call costs one DalalOS credit.
+DALALOS_FIIDII_URL = "https://mcp.dalalos.in/v1/market-fii-dii-flow"
+DALALOS_KEY_ENV = "DALALOS_API_KEY"
+DALALOS_KEYS_PAGE = "https://dalalos.in/dashboard/keys"
+FIIDII_HISTORY_START = datetime.date(2006, 4, 4)  # DalalOS's first day
+FIIDII_DII_START = datetime.date(2007, 4, 16)  # DalalOS's first DII day; DII is blank before it
+# A file starting this close to its first day above counts as complete. Every call costs a credit,
+# even one that finds no rows, so first days DalalOS cannot give are not asked for every run.
+FIIDII_START_SLACK = datetime.timedelta(days=7)
+FIIDII_WINDOW_DAYS = 366  # Most days one call may span, both ends included
+# DalalOS adds each trading day at about 8:20 PM IST; before this, the day before is the newest.
+FIIDII_RELEASE_TIME = datetime.time(21, 0)
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+# Write order: the FII files mark what is stored, so they are written last (see _fii_dii_windows).
+FIIDII_SYMBOLS = ('DIIBUY', 'DIISELL', 'DIINET', 'FIIBUY', 'FIISELL', 'FIINET')
+FIIDII_UPSTREAMS = {'nse': 'NSE', 'moneycontrol': 'Moneycontrol'}
+FIIDII_DESCRIPTION = ("Provisional cash-market buy, sell and net of FII/FPIs and DIIs as NSE "
+                      "publishes it after the close, from the DalalOS API. Source names each "
+                      "day's origin: NSE, or Moneycontrol for older days.")
+
 # Latest-day sources: each run stores what the source shows now, so history starts
 # with the first run and a day missed by every run stays missing.
-# Pillar 1: FII/FPI and DII cash-market activity (NSE, BSE and MSEI combined, Rs crore).
-NSE_FIIDII_URL = f"{BASE_URL}/api/fiidiiTradeReact"
-NSE_FIIDII_PAGE = f"{BASE_URL}/reports/fii-dii"
-FIIDII_DESCRIPTION = ("Cash-market trading by FII/FPIs and DIIs on NSE, BSE and MSEI combined, "
-                      "as NSE publishes it after the close. NSE shows only the latest day, so "
-                      "history starts with the first run.")
 # Pillar 2: CCIL tenor-wise indicative yields; IN10Y keeps the 9Y-10Y central G-Sec.
 CCIL_YIELDS_URL = "https://www.ccilindia.com/tenorwise-indicative-yields"
 CCIL_10Y_BUCKET = "9Y-10Y"
@@ -3500,57 +3516,237 @@ class NSEMarketDataDownloader:
                 print(f"  [{symbol}] Update failed; stored data retained: "
                       f"{type(e).__name__}: {e}", flush=True)
 
-    def download_fii_dii_activity(self) -> Optional[pd.DataFrame]:
-        """FII/FPI and DII cash-market activity NSE shows for the latest day (Pillar 1)."""
-        content = self._download_file(NSE_FIIDII_URL, referer=NSE_FIIDII_PAGE)
-        return self._parse_fii_dii(content) if content else None
+    def _dalalos_get(self, params: Dict[str, str], key: str) -> tuple:
+        """One DalalOS FII/DII page: (response envelope, credits charged).
+
+        429 and server or network failures are retried with backoff. Any other refusal
+        (401 key, 402 monthly credits used up, 403 plan) raises at once: retrying cannot help.
+        """
+        headers = {'Authorization': f'Bearer {key}', 'Accept': 'application/json'}
+        last_error = None
+        for attempt in range(self.MACRO_MAX_RETRIES):
+            retry_delay = float(2 ** attempt)
+            try:
+                response = requests.get(DALALOS_FIIDII_URL, params=params, headers=headers,
+                                        timeout=30 + attempt * 15)
+            except requests.exceptions.RequestException as e:
+                last_error = f"{type(e).__name__}: {e}"
+                if key:
+                    last_error = last_error.replace(key, '<key>')
+            else:
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = None
+                if (response.status_code == 200 and isinstance(body, dict)
+                        and body.get('status') == 'success'):
+                    charged = str(response.headers.get('X-DalalOS-Credits-Charged', '0')).strip()
+                    return body, int(charged) if charged.isdigit() else 0
+                if isinstance(body, dict):
+                    last_error = (f"HTTP {response.status_code} {body.get('reason_code')}: "
+                                  f"{body.get('error')}")
+                    if response.status_code != 429 and response.status_code < 500:
+                        raise DownloadFailedError(f"DalalOS refused the call ({last_error})")
+                else:
+                    last_error = f"HTTP {response.status_code}, not JSON: {response.text[:120]!r}"
+                if response.status_code == 429:
+                    try:
+                        retry_delay = max(retry_delay, float(response.headers.get('Retry-After', 0)))
+                    except (TypeError, ValueError):
+                        pass
+            if attempt < self.MACRO_MAX_RETRIES - 1:
+                print(f"  DalalOS attempt {attempt + 1}/{self.MACRO_MAX_RETRIES} failed: "
+                      f"{last_error}. Retrying in {retry_delay:.0f}s.", flush=True)
+                time.sleep(retry_delay)
+        raise DownloadFailedError(
+            f"DalalOS call failed after {self.MACRO_MAX_RETRIES} attempts: {last_error}")
+
+    def download_fii_dii_window(self, start: datetime.date, end: datetime.date,
+                                key: str) -> tuple:
+        """DalalOS's FII/DII rows for start..end, at most FIIDII_WINDOW_DAYS: (rows, credits).
+
+        A long answer comes in pages linked by next_cursor; later pages cost no credit.
+        """
+        params = {'from': start.isoformat(), 'to': end.isoformat(), 'segment': 'cash'}
+        rows, credits, cursors = [], 0, set()
+        while True:
+            body, charged = self._dalalos_get(params, key)
+            credits += charged
+            data = body.get('data') or {}
+            results = (data.get('results') or []) if isinstance(data, dict) else None
+            if not isinstance(results, list):
+                raise DownloadFailedError(f"Unexpected DalalOS FII/DII answer: {str(data)[:160]}")
+            rows.extend(results)
+            cursor = data.get('next_cursor')
+            if data.get('has_more') and cursor and cursor not in cursors:
+                cursors.add(cursor)
+                params['cursor'] = cursor
+                continue
+            if data.get('has_more') or data.get('truncated'):
+                raise DownloadFailedError(f"DalalOS cut its {start} to {end} answer short")
+            return rows, credits
 
     @staticmethod
-    def _parse_fii_dii(content: bytes) -> Optional[pd.DataFrame]:
-        """Macro rows FIIBUY/FIISELL/FIINET and DIIBUY/DIISELL/DIINET (Rs crore).
+    def _parse_fii_dii(results: List[dict]) -> pd.DataFrame:
+        """Macro rows FIIBUY/FIISELL/FIINET and DIIBUY/DIISELL/DIINET (Rs crore) from DalalOS rows.
 
-        Rejects the whole payload when a category's net value is not buy minus sell.
+        Blank DII values (every day before 16 April 2007) are left out. A participant's day
+        with a missing value, or a net that is not buy minus sell, is reported and left out,
+        so one bad day never blocks the rest. Rows without the expected fields, or with no
+        readable FII day, mean the answer changed shape and raise.
         """
-        try:
-            payload = json.loads(content)
-        except ValueError as e:
-            raise DownloadFailedError(f"NSE FII/DII response is not JSON: {e}") from e
-        if not isinstance(payload, list):
-            raise DownloadFailedError(f"Unexpected NSE FII/DII response: {str(payload)[:160]}")
-        rows = []
-        for item in payload:
-            category = str(item.get('category', '')).strip().upper() if isinstance(item, dict) else ''
-            participant = next((p for p in ('FII', 'DII') if category.startswith(p)), None)
-            if participant is None:
+        fields = ['trade_date'] + [f"{participant}_{measure}" for participant in ('fii', 'dii')
+                                   for measure in ('buy', 'sell', 'net')]
+        rows, skipped = [], []
+        for item in results:
+            if not isinstance(item, dict) or any(field not in item for field in fields):
+                raise DownloadFailedError(f"Unexpected DalalOS FII/DII row: {str(item)[:160]}")
+            date = pd.to_datetime(str(item['trade_date']), format='%Y-%m-%d', errors='coerce')
+            if pd.isna(date):
+                skipped.append(f"{item['trade_date']!r}: unreadable date")
                 continue
-            values = [pd.to_numeric(str(item.get(key, '')).replace(',', '').strip(), errors='coerce')
-                      for key in ('buyValue', 'sellValue', 'netValue')]
-            date = pd.to_datetime(str(item.get('date', '')).strip(), format='%d-%b-%Y', errors='coerce')
-            if pd.isna(date) or any(pd.isna(value) for value in values):
-                raise DownloadFailedError(f"Incomplete NSE FII/DII row: {item}")
-            if abs(values[0] - values[1] - values[2]) > 0.05:
-                raise DownloadFailedError(f"NSE FII/DII net value is not buy minus sell: {item}")
-            label = 'FII/FPI' if participant == 'FII' else 'DII'
-            for suffix, value, measure in zip(('BUY', 'SELL', 'NET'), values,
-                                               ('Gross Purchases', 'Gross Sales', 'Net Purchases')):
-                rows.append({'Date': date, 'Symbol': f"{participant}{suffix}", 'Value': float(value),
-                             'Series': f"NSE fiidiiTradeReact {label} {suffix.lower()}",
-                             'Name': f"{label} Cash Market {measure}", 'Unit': 'INR crore',
-                             'Source': 'NSE', 'Frequency': 'Daily', 'Description': FIIDII_DESCRIPTION})
-        return pd.DataFrame(rows) if rows else None
+            upstream = str(item.get('source') or '').strip()
+            source = (f"DalalOS ({FIIDII_UPSTREAMS.get(upstream.lower(), upstream)})"
+                      if upstream else 'DalalOS')
+            for participant, label in (('FII', 'FII/FPI'), ('DII', 'DII')):
+                raw = [item[f"{participant.lower()}_{measure}"] for measure in ('buy', 'sell', 'net')]
+                if all(value is None for value in raw):
+                    continue
+                buy, sell, net = pd.to_numeric(pd.Series(raw, dtype=object), errors='coerce')
+                if pd.isna(buy) or pd.isna(sell) or pd.isna(net):
+                    skipped.append(f"{date:%Y-%m-%d} {participant}: incomplete values {raw}")
+                    continue
+                if abs(buy - sell - net) > 0.05:
+                    skipped.append(f"{date:%Y-%m-%d} {participant}: net {net:,.2f} is not "
+                                   f"buy {buy:,.2f} minus sell {sell:,.2f}")
+                    continue
+                for suffix, value, measure in zip(('BUY', 'SELL', 'NET'), (buy, sell, net),
+                                                   ('Gross Purchases', 'Gross Sales', 'Net Purchases')):
+                    rows.append({'Date': date, 'Symbol': f"{participant}{suffix}", 'Value': float(value),
+                                 'Series': f"DalalOS market-fii-dii-flow "
+                                           f"{participant.lower()}_{suffix.lower()}",
+                                 'Name': f"{label} Cash Market {measure}", 'Unit': 'INR crore',
+                                 'Source': source, 'Frequency': 'Daily',
+                                 'Description': FIIDII_DESCRIPTION})
+        for note in skipped[:5]:
+            print(f"    Left out {note}.", flush=True)
+        if len(skipped) > 5:
+            print(f"    ...and {len(skipped) - 5} more days left out.", flush=True)
+        frame = pd.DataFrame(rows, columns=MACRO_COLUMNS)
+        if results and not frame['Symbol'].str.startswith('FII').any():
+            raise DownloadFailedError(f"No readable FII day in DalalOS's {len(results)} rows")
+        return frame
+
+    @staticmethod
+    def _fii_dii_due_day(now: datetime.datetime) -> datetime.date:
+        """Newest weekday DalalOS should hold at `now` (IST): today from FIIDII_RELEASE_TIME.
+
+        NSE holidays are not known here, so a run on one makes a call that finds nothing new.
+        """
+        due = now.date() if now.time() >= FIIDII_RELEASE_TIME else now.date() - datetime.timedelta(days=1)
+        while due.weekday() >= 5:
+            due -= datetime.timedelta(days=1)
+        return due
+
+    @classmethod
+    def _fii_dii_windows(cls, stored: Dict[str, Optional[pd.DataFrame]],
+                         now: datetime.datetime) -> List[tuple]:
+        """(from, to) DalalOS windows still to fetch, in the order to fetch them.
+
+        FII rows exist on every DalalOS day and the FII files are written last, so the newest
+        day every FII file holds is held by all six. Windows grow the stored days outwards:
+        newer days oldest first, then older days newest first, so a run that stops early
+        leaves no gap. A file starting after DalalOS's first day for it (FIIDII_HISTORY_START,
+        or FIIDII_DII_START for DII) keeps older windows coming, so an interrupted rebuild of
+        any one file resumes. With nothing stored in a file, everything is fetched, newest first.
+        """
+        one_day = datetime.timedelta(days=1)
+        span = datetime.timedelta(days=FIIDII_WINDOW_DAYS - 1)
+
+        def newest_first(start, end):
+            windows = []
+            while end >= start:
+                windows.append((max(start, end - span), end))
+                end = windows[-1][0] - one_day
+            return windows
+
+        today, ends, gaps = now.date(), [], []
+        for symbol in FIIDII_SYMBOLS:
+            frame = stored.get(symbol)
+            dates = (frame.loc[frame['Source'].str.startswith('DalalOS'), 'Date']
+                     if frame is not None else pd.Series(dtype=object))
+            if dates.empty:
+                return newest_first(FIIDII_HISTORY_START, today)
+            begins = FIIDII_HISTORY_START
+            if symbol.startswith('DII'):
+                begins = max(begins, FIIDII_DII_START)
+            if dates.min() > begins + FIIDII_START_SLACK:
+                gaps.append((begins, dates.min()))
+            if symbol.startswith('FII'):
+                ends.append(dates.max())
+        last, windows = min(ends), []
+        older_end = max((first for _, first in gaps), default=today) - one_day
+        if last < cls._fii_dii_due_day(now):
+            start = last - datetime.timedelta(days=MACRO_REFRESH_OVERLAP_DAYS)
+            older_end = min(older_end, start - one_day)
+            while start <= today:
+                windows.append((start, min(start + span, today)))
+                start = windows[-1][1] + one_day
+        if gaps:
+            windows += newest_first(min(begins for begins, _ in gaps), older_end)
+        return windows
 
     def update_fii_dii_activity(self):
-        """Pillar 1: stores the latest day of FII/DII cash-market activity."""
-        print("\n--- Pillar 1: FII/DII Cash Market Activity (NSE, latest day) ---", flush=True)
+        """Pillar 1: daily FII/DII cash-market activity from DalalOS, back to FIIDII_HISTORY_START.
+
+        Every call costs a DalalOS credit (50 a month on the free plan): the first run takes
+        about 21, later runs one, or none once the newest day is stored. Each window is stored
+        as it arrives, so a run stopped by the monthly limit or an error keeps what it got,
+        and the next run carries on from there.
+        """
+        print("\n--- Pillar 1: FII/DII Cash Market Activity (DalalOS, daily from April 2006) ---",
+              flush=True)
+        key = os.environ.get(DALALOS_KEY_ENV, '').strip()
+        if not re.fullmatch(r'[\x21-\x7e]+', key):
+            print(f"  Not updated: set {DALALOS_KEY_ENV} to your free DalalOS API key from "
+                  f"{DALALOS_KEYS_PAGE}, on one line without spaces.", flush=True)
+            return
+        stored = {}
+        for symbol in FIIDII_SYMBOLS:
+            try:
+                stored[symbol] = self._macro_read_strict(symbol)
+            except Exception as e:
+                print(f"  [{symbol}] Stored file unreadable, so nothing was updated. Deleting it "
+                      f"makes the next run download the whole history again (about 21 credits): "
+                      f"{type(e).__name__}: {e}", flush=True)
+                return
+        windows = self._fii_dii_windows(stored, datetime.datetime.now(IST))
+        if not windows:
+            print(f"  Up to date through {stored['FIINET']['Date'].max()}; a trading day's figures "
+                  f"are fetched from {FIIDII_RELEASE_TIME:%H:%M} IST that day.", flush=True)
+            return
+        credits = 0
         try:
-            frame = self.download_fii_dii_activity()
+            for start, end in windows:
+                results, charged = self.download_fii_dii_window(start, end, key)
+                credits += charged
+                days = len({str(row.get('trade_date')) for row in results if isinstance(row, dict)})
+                print(f"  {start} to {end}: {days:,} days, "
+                      f"{charged} credit{'' if charged == 1 else 's'}.", flush=True)
+                frame = self._parse_fii_dii(results)
+                for symbol in FIIDII_SYMBOLS:
+                    rows = frame[frame['Symbol'] == symbol]
+                    if not rows.empty:
+                        stored[symbol] = self._macro_write(symbol, rows, stored[symbol])
         except Exception as e:
-            print(f"  Not updated; stored data retained: {type(e).__name__}: {e}", flush=True)
-            return
-        if frame is None:
-            print("  NSE shows no FII/DII activity.", flush=True)
-            return
-        self._write_latest_rows(frame)
+            print(f"  Stopped; what was fetched is stored and the next run carries on: "
+                  f"{type(e).__name__}: {e}", flush=True)
+        for symbol in FIIDII_SYMBOLS:
+            frame = stored[symbol]
+            if frame is not None:
+                print(f"  [{symbol}] {len(frame):,} days stored ({frame['Date'].min()} to "
+                      f"{frame['Date'].max()}).", flush=True)
+        print(f"  DalalOS credits used: {credits}.", flush=True)
 
     def update_fbil_series(self):
         """Pillar 2: incrementally refreshes FBIL_SERIES, one request series per FBIL product."""
