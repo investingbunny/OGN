@@ -1,0 +1,33 @@
+Enabled,Name,Horizon,Source,Symbol,Column,Transform,ZWindow,LagDays,Pillar,Notes
+Y,own_ret1,day,target,,Close,logret:1,250,0,own,Last session's move
+Y,own_ret5,week,target,,Close,logret:5,250,0,own,Last week's move
+Y,own_rvol20,both,target,,Close,rvol:20,250,0,own,Volatility regime (stands in for an HMM)
+N,own_ma50_gap,both,target,,Close,ma_gap:50,250,0,own,Distance from the 50-session average
+Y,fii_flow,both,macro,FIIBUY|FIISELL,Value,net_share,250,0,1,FII net as a share of gross cash trading
+N,dii_flow,both,macro,DIIBUY|DIISELL,Value,net_share,250,0,1,DII net as a share of gross cash trading
+Y,fii_index_futures,both,participant_oi,FII,Future Index Long|Future Index Short,share,250,0,1,FII long share of index futures
+N,client_index_futures,both,participant_oi,Client,Future Index Long|Future Index Short,share,250,0,1,Client long share of index futures
+Y,pcr,both,options,,,pcr,250,0,opt,Put/call OI of the next expiry
+Y,maxpain_gap,week,options,,,maxpain_gap,250,0,opt,Max Pain vs spot
+N,call_wall_gap,week,options,,,call_wall_gap,250,0,opt,Largest call OI above spot
+N,put_wall_gap,week,options,,,put_wall_gap,250,0,opt,Largest put OI below spot
+Y,usdinr,day,macro,USDINRSPOT,Value,logret:1,250,0,2,USD/INR spot
+N,dxy,day,macro,DXY,Value,logret:1,250,0,2,US dollar index
+N,mibor,both,macro,INMIBOR,Value,diff:1,250,0,2,Overnight MIBOR from 2015
+Y,spx,day,macro,SPX,Value,logret:1,250,0,3,US session before the decision
+N,vix,day,macro,VIX,Value,logret:1,250,0,3,US volatility
+Y,india_vix,both,macro,INDIAVIX,Value,log,250,0,3,India VIX level
+Y,gift_overnight,day,gift,GIFTNIFTY,Close,overnight,250,0,3,GIFT Nifty move after NSE's close (from July 2023)
+N,nikkei,day,macro,NIKKEI,Value,logret:1,250,0,3,Previous Asian session only
+Y,brent,day,macro,BRENTFUT,Value,logret:1,250,0,4,Brent crude futures
+N,gold,day,macro,GOLDFUT,Value,logret:1,250,0,4,Gold futures
+N,copper,both,macro,COPPERFUT,Value,logret:1,250,0,4,Copper futures
+N,us10y,both,macro,US10Y,Value,diff:1,250,4,5,FRED posts it after NSE's open on the next US business day
+N,us_hy_spread,both,macro,USHYOAS,Value,diff:1,250,4,5,Credit stress (FRED posts it the next US business day)
+N,breadth,both,macro,NSEADR,Value,log,250,0,6,Advance/decline ratio
+N,bank_vs_nifty,both,macro,BANKNIFTY_NIFTY,Value,logret:1,250,0,6,Bank vs NIFTY relative move
+Y,expiry_day,day,expiry,,,expiry_day,0,0,6,Session is an expiry day
+N,days_to_expiry,day,expiry,,,dte,0,0,6,Sessions to the next expiry
+Y,fomc_overnight,day,events,FOMC,,overnight,0,0,6,FOMC statement since the last session
+N,us_cpi_overnight,day,events,US_CPI,,overnight,0,0,6,US CPI release since the last session
+Y,rbi_day,day,events,RBI_MPC|RBI_POLICY,,on_day,0,0,6,Scheduled RBI decision during the session (pre-MPC reviews before Oct 2016)

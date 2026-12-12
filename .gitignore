@@ -14,5 +14,7 @@ dist/
 *.csv
 # Hand-kept event table read by OGN v2.0-download.py
 !macro_event_calendar.csv
+# Inputs of bayesian-OGN.py (shared and per-ticker)
+!bayesian_inputs*.csv
 Datastore/
 *.log

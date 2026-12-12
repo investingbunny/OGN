@@ -16,6 +16,7 @@ python OGN.py                              # store summary
 python Option-OGN.py WTI 250d               # PDF, latest 250 trading days
 python Option-OGN.py List "<file>.parquet" 20 # PDF, latest 20 rows of any Parquet file
 python diagnose_store.py --deep 10 --timing # read-only health/cost report
+python bayesian-OGN.py NIFTY                # Bayesian next-day/weekly odds
 ```
 
 **Before downloading:** `MarketData_Parquet` must exist under
@@ -47,6 +48,8 @@ online-only files; JSON and `--timing` rewrite copies go to the temp folder.
 | [live_option_chain.py](live_option_chain.py) | 5paisa login and real-time option-chain snapshots for `--live`. |
 | [diagnose_store.py](diagnose_store.py) | Read-only store diagnostics. |
 | [models.py](models.py) | Estimator dispatch: `get_estimator(price_data, window, clean)`. |
+| [bayesian-OGN.py](bayesian-OGN.py) | [Bayesian](#bayesian-forecasts) next-day/weekly up-odds, move ranges and walk-forward backtests. |
+| [bayesian_inputs.csv](bayesian_inputs.csv) | Inputs of `bayesian-OGN.py`; switch each on or off with `Enabled`. |
 
 ## Analysis CLI
 
@@ -776,10 +779,109 @@ Already downloaded, nothing added: `US10Y` (`DGS10`), `US02Y` (`DGS2`), `T10Y2Y`
 
 </details>
 
+## Bayesian Forecasts
+
+[bayesian-OGN.py](bayesian-OGN.py) estimates the odds that an index or stock (from `Indices\Processed`
+or `Equity\Processed`) closes up next session and by its weekly block end. Each comes with a 90% credible
+interval and a 90% range for the move. These are research estimates, not investment advice.
+
+```powershell
+python bayesian-OGN.py NIFTY                                     # update the models, print the forecast card
+python bayesian-OGN.py RELIANCE --rebuild                        # ignore the saved state and option cache
+python bayesian-OGN.py NIFTY --test 01012024-31122024            # walk-forward backtest, PDF + CSV
+python bayesian-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the latest 6 months
+```
+
+| Model | Up when | Trains on |
+|---|---|---|
+| A | next close > previous close | every session |
+| B | next close > next open (excludes the opening gap, which inputs like GIFT Nifty partly reveal) | every session |
+| W1-W6 | block-end close > last close; h = sessions left in the block, both ends included | one row per week: the session with exactly h sessions left |
+
+- **Weekly blocks** end on the ticker's weekly option expiry (from expiries listed before the block
+  starts), elsewhere on the week's last session up to Friday (stocks, NIFTY before February 2019).
+  Blocks never share a session, so no two weekly training rows share price action (no overlapping
+  5-day windows). Any day can still be forecast with its W_h. A block of more than 6 sessions is
+  scored with W6 but trains nothing.
+- **Clouds:** each model has a direction posterior (Bayesian logistic regression) and a move
+  posterior (Student-t regression on volatility-scaled moves), each 2,000 weighted particles
+  (Sequential Monte Carlo), plus a base rate as benchmark.
+- **Incremental training:** a run adds only the sessions resolved since the last run. Older evidence
+  decays with a half-life of 375 sessions (A, B) or 750 (weekly). Results equal a full recompute.
+- **Rolling-window retrains:** on each month's first session (`RETRAIN_EVERY`) the clouds are rebuilt
+  from the last 500 sessions (A, B) or 1,250 (weekly). A cloud also retrains when under 25% of its
+  particles stay effective. All models retrain after a `STRUCTURAL_BREAKS` date or an India VIX jump
+  of over 4 trailing standard deviations; older rows then keep half their weight.
+- **Saved state** sits in `MarketData_Parquet\Bayesian\Models\<TICKER>.npz`. Each run rechecks the
+  prices and inputs behind it. A changed inputs file or setting, or revised or backfilled data,
+  recomputes from the last scheduled retrain and prints why. Forecasts are logged in
+  `Bayesian\forecasts.csv`; a rerun for the same session replaces its rows.
+- **Card:** each input's value (or why it is absent) and its evidence in the window, then for A, B and
+  the week: the probability, its 90% interval, a tag, the move range and the top drivers. GREEN: the
+  interval is above 52%; RED: below 48%; GRAY: otherwise, or wider than 25 points.
+- **Provisional inputs** are marked `*` and listed under the inputs; the `provisional` column of
+  `forecasts.csv` names them. These are Yahoo values dated today (a bar may still be forming) and
+  daily inputs with nothing yet for the last session, e.g. the US session or GIFT Nifty before its
+  2:45 AM close. For the final forecast, run the downloader and then this script before 9:15 AM.
+
+### Inputs CSV
+
+[bayesian_inputs.csv](bayesian_inputs.csv) applies to every ticker. A `bayesian_inputs_<TICKER>.csv`
+beside it replaces it for that ticker. Set `Enabled` to `Y` or `N` to add or drop an input after a
+backtest; `#` lines are ignored. All problems are reported together, and the run stops (exit code 1).
+
+| Column | Meaning (blank = default) |
+|---|---|
+| `Enabled` | `Y` or `N` |
+| `Name` | Label in the card and reports; defaults to symbol plus transform |
+| `Horizon` | `day` (A, B), `week` (W1-W6) or `both` (default) |
+| `Source` | `target` (the ticker itself), `macro`, `index`, `equity`, `participant_oi`, `gift`, `options`, `expiry`, `events`; default: the folder holding `Symbol` |
+| `Symbol` | File symbol; `A\|B` for a pair, e.g. `FIIBUY\|FIISELL`; events: `FOMC`, `US_CPI`, `RBI_MPC`, `RBI_POLICY`; gift: `GIFTNIFTY` |
+| `Column` | `Value` (macro) or `Close` (index, equity, gift and target use `Close` only); `A\|B` for two columns of one symbol, or one per symbol |
+| `Transform` | `level`, `log`, `logret:N`, `diff:N`, `rvol:N`, `ma_gap:N`; pairs: `share`, `net_share`, `logratio`; options: `pcr`, `maxpain_gap`, `call_wall_gap`, `put_wall_gap`; expiry: `expiry_day`, `dte`; events: `overnight`, `on_day`; gift: `overnight` |
+| `ZWindow` | Rolling z-score window, 250 by default (expanding from 20 rows), clipped at ±4; 0 = none |
+| `LagDays` | A value dated D is used for session T only when D + LagDays < T. Default 0 for daily data. FRED daily is 4: it posts the next US business day, after NSE's open; 4 covers weekends and a holiday. FRED's weekly-released daily series are 10: H.10 FX `DEX*` and EIA oil `DCOIL*`. Weekly 7, monthly 75, quarterly 150, annual 550. Check the release schedule before lowering one |
+| `Pillar`, `Notes` | Free text |
+
+- **Scale-free:** raw ₹ crore flows and contract counts need a ratio (`net_share`, `share`) or a
+  z-score. A ₹1,000 crore outflow meant far more in 2010 than now.
+- **Inputs start at different times:** each input is used from its own first available date, in
+  training and in backtests. Before then predictions are exactly those of the model without it. As
+  its rows enter the window, its coefficient learns; the card shows why an absent input is absent
+  (not started, stale, no value that day).
+- **Stale:** a value older than LagDays + 3 × the median spacing of its source's rows + 3 days counts
+  as absent. The spacing uses only rows dated before the session. GIFT Nifty's overnight move counts
+  only for the session right after it: an older one was already priced.
+- Option inputs read the ticker's Derivatives file once, then cache under `Bayesian\Cache`. Later runs
+  recompute the last 30 days when the file changes.
+
+### Backtest (`--test`)
+
+The walk-forward starts at the last scheduled retrain on or before the range. Each session is
+predicted from data published before its 9:15 AM IST open, then its outcome is added. The saved state
+is never read or written. Ranges reaching into the latest 6 months are refused unless `--holdout`, so
+those months stay unseen while you choose inputs.
+
+- **Scores:** Brier score, log loss and skill against the base rate and 50%, reliability, tag hit
+  rates, move-range coverage and width. The weekly group uses one block-start prediction per week.
+- **Trading:** GREEN long, RED short, from the open after the decision, 3 bps a side. Compared with
+  always long from the open and with buy and hold.
+- **Inputs table:** each enabled input is dropped and each disabled one added, then the range is rerun.
+  Each is labelled *helps*, *hurts*, *no clear effect* or *mixed*, with a 90% block-bootstrap interval
+  on the change in log loss and Brier.
+- **Output:** `charts\<TICKER>_Bayesian_<DDMMYYYY-DDMMYYYY>_<time>.pdf` and `.csv` beside
+  `MarketData_Parquet`. The CSV holds each prediction, its inputs and outcome. Every run is logged
+  in `Bayesian\backtest_runs.csv`.
+
+**Limits:** stored dates are observation dates, so `LagDays` stands in for release times; data
+revisions are not modeled. Verify the `STRUCTURAL_BREAKS` dates against NSE circulars. Equity returns
+chain NSE's Prev Close, normally the adjusted base on ex-dates. Days closing over 20% away from it are
+listed for review (possibly an unadjusted split or bonus).
+
 ## Regression Checks
 
 ```powershell
-python -m unittest test_option_overlay test_comparison test_japan_macro test_valuation_macro test_market_data test_technical_chart test_report_pages -v
+python -m unittest test_option_overlay test_comparison test_japan_macro test_valuation_macro test_market_data test_technical_chart test_report_pages test_bayesian_OGN -v
 ```
 
 statsmodels/scikit-learn/dtaidistance: comparisons; scipy: fits/pivots; vollib>=1.0.11: IV;
