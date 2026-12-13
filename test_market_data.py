@@ -1168,6 +1168,49 @@ class MarketRegimePillarTests(unittest.TestCase):
         self.assertEqual((windows[0], windows[-1][0]),
                          ((DAY(2020, 11, 16), DAY(2021, 11, 16)), module.FIIDII_DII_START))
 
+    def test_fii_dii_spends_no_credit_on_an_nse_holiday(self):
+        module, calls = self.module, []
+        frame = self.rules._macro_normalize(pd.DataFrame(
+            {'Date': pd.bdate_range('2006-04-04', '2026-12-24'), 'Value': 1.0, 'Source': 'DalalOS (NSE)'}))
+        through_thursday = {symbol: frame for symbol in module.FIIDII_SYMBOLS}
+        christmas = DAY(2026, 12, 25)  # a Friday
+        saturday = datetime.datetime(2026, 12, 26, 9, 0, tzinfo=module.IST)
+        self.assertEqual(len(self.rules._fii_dii_windows(through_thursday, saturday)), 1)
+        self.assertEqual(self.rules._fii_dii_windows(through_thursday, saturday, {christmas}), [])
+        monday = datetime.datetime(2026, 12, 28, 21, 0, tzinfo=module.IST)
+        self.assertEqual(self.rules._fii_dii_windows(through_thursday, monday, {christmas}),
+                         [(DAY(2026, 12, 14), DAY(2026, 12, 28))])
+
+        # A run reads the capital-market (CM) rows of the stored NSE holiday calendar.
+        due = self.rules._fii_dii_due_day(datetime.datetime.now(module.IST))
+        before = self.rules._fii_dii_due_day(datetime.datetime.now(module.IST), {due})
+        start, calendar = before - datetime.timedelta(days=30), self.root / 'Calendar'
+        calendar.mkdir()
+
+        def holiday_on_due(segment):
+            pd.DataFrame({'Date': [due], 'Symbol': [segment], 'Description': 'Test', 'Weekday': ''}
+                         ).to_parquet(calendar / module.NSE_HOLIDAYS_FILE, index=False)
+
+        def fetch(first, last, key):
+            calls.append((first, last))
+            return [], 1
+        with patch.object(module, 'MACRO_PROCESSED', self.root), \
+                patch.object(module, 'CALENDAR_PROCESSED', calendar), \
+                patch.object(module, 'FIIDII_HISTORY_START', start), \
+                patch.object(self.downloader, 'download_fii_dii_window', side_effect=fetch), \
+                patch.dict(os.environ, {'DALALOS_API_KEY': 'isk_live_test'}), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            for symbol in module.FIIDII_SYMBOLS:
+                self.downloader._macro_write(symbol, pd.DataFrame(
+                    {'Date': pd.bdate_range(start, before), 'Value': 1.0, 'Source': 'DalalOS (NSE)'}), None)
+            holiday_on_due('CM')
+            self.downloader.update_fii_dii_activity()
+            self.assertEqual(calls, [])
+            self.assertIn('no DalalOS call made (0 credits)', output.getvalue())
+            holiday_on_due('FO')
+            self.downloader.update_fii_dii_activity()
+            self.assertEqual(len(calls), 1)
+
     def test_fii_dii_backfill_stopped_by_the_quota_resumes_without_gaps(self):
         module, calls = self.module, []
         today = datetime.datetime.now(module.IST).date()

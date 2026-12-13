@@ -113,8 +113,9 @@ The console prints each saved PDF's full path, including custom relative names.
 Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report) -> candlesticks
 -> swing structure -> pivots -> formations -> max pain & PCR
 -> trendlines -> volatility -> guide -> option IV by
-expiry -> optional comparison. PDFs append Japan (3 pages), US Schiller (2), India Schiller (2), once each.
-Macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
+expiry -> optional comparison. The Japan (3 pages), US Schiller (2) and India Schiller (2) appendices
+are commented out in `REPORT_SECTIONS`, so PDFs skip them; uncomment one to append it once per PDF.
+Their macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
 
 In [Option-OGN.py](Option-OGN.py), comment `REPORT_SECTIONS` entries to disable sections:
 `technical`, `bayesian`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
@@ -694,8 +695,11 @@ skipped with a message. The flows are for your own analysis; DalalOS does not al
 
 - **Credits:** every call costs one credit, even when it returns no rows; the free plan has 50 a month.
   The first run backfills in 21 calls of up to 366 days each. After that a run makes at most one call,
-  and none once the newest day is stored: a trading day's figures are fetched from 21:00 IST that day.
-  Calls on NSE holidays find nothing new.
+  and none while the newest trading day is stored (`no DalalOS call made (0 credits)`): a trading
+  day's figures are fetched from 21:00 IST that day. Weekends and the NSE capital-market holidays in
+  `Calendar\Processed\NSE_HOLIDAYS.parquet` ([Pillar 6](#pillar-6-calendar-events--breadth)) are not
+  trading days, so they never cost a call. A call can still find nothing new if DalalOS posts after
+  21:00, or NSE closes on a day missing from that list.
 - **Interrupted runs:** if the month's credits run out (HTTP 402) or a call fails, what was fetched is
   kept and the next run carries on without gaps. Each later call also re-reads the previous 10 days,
   which picks up revisions.

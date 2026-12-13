@@ -17,8 +17,8 @@ Report pages: technical -> Bayesian forecast (bayesian-OGN.py's card for the nex
 reports on the latest day) -> candlesticks -> swing structure -> pivots -> formations
 -> max pain & PCR -> trendlines -> volatility -> volatility guide -> option IV
 (next 3 monthly expiries, plus the next 5 expiries when weekly contracts are listed)
--> comparison, then separate Japan, US Schiller and India Schiller appendices once
-per PDF. Edit REPORT_SECTIONS to drop any of them.
+-> comparison. The Japan, US Schiller and India Schiller appendices (once per PDF) are
+commented out in REPORT_SECTIONS, so reports skip them. Edit REPORT_SECTIONS to add or drop any page.
 
 Usage:
     python Option-OGN.py                          # all FnO -> charts/FnO_Analysis_<stamp>.pdf
@@ -205,8 +205,8 @@ REPORT_SECTIONS = [
     'volatility_guide',  # one page explaining each volatility graph with this report's numbers
     'option_overlay',
     'comparison',   # statistical comparison, only when a second symbol is given
-    # 'japan_macro',
-    # 'schiller_macro',
+    # 'japan_macro',     # Japan macro appendix (3 pages), skipped
+    # 'schiller_macro',  # US Schiller valuation appendix (2 pages), skipped
     #'india_schiller',
 ]
 

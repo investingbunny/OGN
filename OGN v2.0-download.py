@@ -3638,19 +3638,33 @@ class NSEMarketDataDownloader:
         return frame
 
     @staticmethod
-    def _fii_dii_due_day(now: datetime.datetime) -> datetime.date:
-        """Newest weekday DalalOS should hold at `now` (IST): today from FIIDII_RELEASE_TIME.
+    def _fii_dii_due_day(now: datetime.datetime, holidays=frozenset()) -> datetime.date:
+        """Newest trading day DalalOS should hold at `now` (IST): today from FIIDII_RELEASE_TIME.
 
-        NSE holidays are not known here, so a run on one makes a call that finds nothing new.
+        Weekends and `holidays` (NSE capital-market holidays) are not trading days. A closure
+        missing from `holidays` still makes a call that finds nothing new.
         """
         due = now.date() if now.time() >= FIIDII_RELEASE_TIME else now.date() - datetime.timedelta(days=1)
-        while due.weekday() >= 5:
+        while due.weekday() >= 5 or due in holidays:
             due -= datetime.timedelta(days=1)
         return due
 
+    def _stored_cm_holidays(self) -> frozenset:
+        """NSE capital-market holidays the Pillar 6 step stored; none when missing or unreadable."""
+        path = CALENDAR_PROCESSED / NSE_HOLIDAYS_FILE
+        if not path.exists():
+            return frozenset()
+        try:
+            frame = self._restore_date_columns(pd.read_parquet(path, engine='pyarrow'))
+            return frozenset(frame.loc[frame['Symbol'].eq('CM'), 'Date'])
+        except Exception as e:
+            print(f"  NSE holiday calendar unreadable, so only weekends are skipped: "
+                  f"{type(e).__name__}: {e}", flush=True)
+            return frozenset()
+
     @classmethod
     def _fii_dii_windows(cls, stored: Dict[str, Optional[pd.DataFrame]],
-                         now: datetime.datetime) -> List[tuple]:
+                         now: datetime.datetime, holidays=frozenset()) -> List[tuple]:
         """(from, to) DalalOS windows still to fetch, in the order to fetch them.
 
         FII rows exist on every DalalOS day and the FII files are written last, so the newest
@@ -3659,6 +3673,7 @@ class NSEMarketDataDownloader:
         leaves no gap. A file starting after DalalOS's first day for it (FIIDII_HISTORY_START,
         or FIIDII_DII_START for DII) keeps older windows coming, so an interrupted rebuild of
         any one file resumes. With nothing stored in a file, everything is fetched, newest first.
+        No window is due while the newest trading day (see _fii_dii_due_day) is stored.
         """
         one_day = datetime.timedelta(days=1)
         span = datetime.timedelta(days=FIIDII_WINDOW_DAYS - 1)
@@ -3686,7 +3701,7 @@ class NSEMarketDataDownloader:
                 ends.append(dates.max())
         last, windows = min(ends), []
         older_end = max((first for _, first in gaps), default=today) - one_day
-        if last < cls._fii_dii_due_day(now):
+        if last < cls._fii_dii_due_day(now, holidays):
             start = last - datetime.timedelta(days=MACRO_REFRESH_OVERLAP_DAYS)
             older_end = min(older_end, start - one_day)
             while start <= today:
@@ -3699,10 +3714,12 @@ class NSEMarketDataDownloader:
     def update_fii_dii_activity(self):
         """Pillar 1: daily FII/DII cash-market activity from DalalOS, back to FIIDII_HISTORY_START.
 
-        Every call costs a DalalOS credit (50 a month on the free plan): the first run takes
-        about 21, later runs one, or none once the newest day is stored. Each window is stored
-        as it arrives, so a run stopped by the monthly limit or an error keeps what it got,
-        and the next run carries on from there.
+        Every call costs a DalalOS credit (50 a month on the free plan), even one that finds no
+        rows: the first run takes about 21, later runs one, or none while the newest trading day
+        is stored. Weekends and the NSE capital-market holidays in the stored Pillar 6 calendar
+        are not trading days, so they never cost a call. Each window is stored as it arrives,
+        so a run stopped by the monthly limit or an error keeps what it got, and the next run
+        carries on from there.
         """
         print("\n--- Pillar 1: FII/DII Cash Market Activity (DalalOS, daily from April 2006) ---",
               flush=True)
@@ -3720,10 +3737,12 @@ class NSEMarketDataDownloader:
                       f"makes the next run download the whole history again (about 21 credits): "
                       f"{type(e).__name__}: {e}", flush=True)
                 return
-        windows = self._fii_dii_windows(stored, datetime.datetime.now(IST))
+        windows = self._fii_dii_windows(stored, datetime.datetime.now(IST), self._stored_cm_holidays())
         if not windows:
-            print(f"  Up to date through {stored['FIINET']['Date'].max()}; a trading day's figures "
-                  f"are fetched from {FIIDII_RELEASE_TIME:%H:%M} IST that day.", flush=True)
+            print(f"  Up to date through {stored['FIINET']['Date'].max()}: no DalalOS call made "
+                  f"(0 credits). The next trading day's figures are fetched from "
+                  f"{FIIDII_RELEASE_TIME:%H:%M} IST that day; weekends and stored NSE holidays "
+                  f"are skipped.", flush=True)
             return
         credits = 0
         try:
