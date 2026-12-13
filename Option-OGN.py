@@ -13,7 +13,8 @@ multi-panel technical analysis charts including:
   - Swing-trading pages: reversal candles (pandas-ta-classic), swing structure (swingtrend),
     confirmed pivots and ATR-normalized formations (scipy)
 
-Report pages: technical -> candlesticks -> swing structure -> pivots -> formations
+Report pages: technical -> Bayesian forecast (bayesian-OGN.py's card for the next session; single-symbol
+reports on the latest day) -> candlesticks -> swing structure -> pivots -> formations
 -> max pain & PCR -> trendlines -> volatility -> volatility guide -> option IV
 (next 3 monthly expiries, plus the next 5 expiries when weekly contracts are listed)
 -> comparison, then separate Japan, US Schiller and India Schiller appendices once
@@ -54,6 +55,7 @@ import sys
 import math
 import shutil
 import datetime
+import importlib.util
 import warnings
 import contextlib
 import textwrap
@@ -192,6 +194,7 @@ CHARTS_DIR = Path(r"C:\OGN-OneDrive\OneDrive\Github projects\OGN") / "charts"
 # Comment out any line to drop that section from the generated report.
 REPORT_SECTIONS = [
     'technical',    # multi-panel indicator chart for the first symbol
+    'bayesian',         # bayesian-OGN.py's forecast card as a page; single-symbol reports on the latest day
     'candlesticks',     # recent reversal candles (pandas-ta-classic) and their follow-through
     'swing_structure',  # swingtrend trend, breaks of structure and change-of-character level
     'pivots',           # SciPy-confirmed pivot highs / lows: nearest support and resistance
@@ -237,6 +240,13 @@ FORMATION_FIT_ATR = 1.0       # ... and every triangle pivot lies within this ma
 # ── Technical page ────────────────────────────────────────────────────────
 # Whole calendar years shown by the indicator panels; Renko keeps its last 100 bricks.
 TECHNICAL_WINDOW_YEARS = 1
+
+# ── Bayesian forecast page (after the technical page) ─────────────────────
+BAYES_SCRIPT = Path(__file__).resolve().with_name('bayesian-OGN.py')
+BAYES_TAG_COLOURS = {'GREEN': '#1a7f37', 'RED': '#c62828', 'GRAY': '#6b7075'}
+BAYES_MODEL_COLOURS = {'A': '#4472c4', 'B': '#c88a04', 'W': '#7b2cbf'}
+BAYES_PRICE_SESSIONS = 35     # Recent closes drawn before the forecast ranges
+BAYES_UP, BAYES_DOWN = TREND_SUPPORT_COLOUR, TREND_RESISTANCE_COLOUR   # Pushes towards up / down
 
 # Technical audit: each row reads Buy, Sell or Hold. Two lines closer than this
 # fraction of ATR(20) are too close to call, so they read Hold.
@@ -1439,6 +1449,335 @@ def plot_chart(DF, n, ticker, Dividend=0, *, pdf_pages):
 
 
 # ---------------------------------------------------------------------------
+# Bayesian forecast page: bayesian-OGN.py's forecast card, drawn
+# ---------------------------------------------------------------------------
+
+BAYES_CARD_LEFTS, BAYES_CARD_WIDTH = (0.04, 0.365, 0.69), 0.27   # A, B and weekly columns
+BAYES_TITLE_WRAP = 50                     # Characters per line of a model's title (two lines at most)
+BAYES_LOWER_TOP = 0.465                   # Titles of the price chart and the inputs panel
+BAYES_CHART_AXES = (0.05, 0.16, 0.30, 0.27)
+BAYES_PANEL = (0.41, 0.115, 0.55, 0.315)  # Inputs table and push bars: left, bottom, width, height
+BAYES_PUSH_WIDTH, BAYES_PUSH_GAP = 0.075, 0.006
+BAYES_FUTURE_STEP = 7                     # Price-chart units from the last close to each forecast column
+BAYES_NOTES_TOP = 0.088                   # Reading notes along the bottom
+
+_BAYESIAN = None
+
+
+def _bayesian_module():
+    """bayesian-OGN.py, loaded once by path: a hyphenated file name can't be imported."""
+    global _BAYESIAN
+    if _BAYESIAN is None:
+        spec = importlib.util.spec_from_file_location('bayesian_ogn', BAYES_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _BAYESIAN = module
+    return _BAYESIAN
+
+
+def _bayes_day(text, form='%a %d %b'):
+    return pd.Timestamp(text).strftime(form)
+
+
+def _bayes_wrap(figure, x, y, text, width, **style):
+    """Wrapped text from the top at (x, y); returns the y just below it."""
+    item = figure.text(x, y, textwrap.fill(text, width), va='top', **style)
+    return y - item.get_window_extent().height / figure.bbox.height
+
+
+def _bayes_axis_style(axes):
+    axes.set_ylim(0, 1)
+    axes.set_yticks([])
+    axes.tick_params(axis='x', labelsize=13, length=4)
+    axes.spines[['top', 'right', 'left']].set_visible(False)
+
+
+def _bayes_probability_bar(axes, model, summary):
+    """0-100%: the tag zones, 50%, the 90% credible interval (band), the estimate and the base rate."""
+    colour = BAYES_TAG_COLOURS[model['tag']]
+    for start, stop, shade in ((0, summary['short_upper'], PCR_GAUGE_COLOURS[3]),
+                               (summary['short_upper'], summary['long_lower'], PCR_GAUGE_COLOURS[2]),
+                               (summary['long_lower'], 1, PCR_GAUGE_COLOURS[1])):
+        axes.axvspan(start, stop, color=shade, alpha=0.5, linewidth=0, zorder=0)
+    axes.axvline(0.5, color='#555555', linewidth=1.2, linestyle='--', zorder=1)
+    axes.barh(0.58, model['high'] - model['low'], left=model['low'], height=0.4, color=colour, alpha=0.45,
+              edgecolor=colour, linewidth=2, zorder=2)
+    axes.plot(model['p'], 0.58, marker='D', markersize=16, color=colour, markeredgecolor='white',
+              markeredgewidth=2, zorder=3)
+    axes.plot(model['base'], 0.13, marker='^', markersize=12, color='#24282b', zorder=3)
+    axes.set_xlim(0, 1)
+    axes.xaxis.set_major_locator(FixedLocator([0, 0.25, 0.5, 0.75, 1]))
+    axes.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f'{value:.0%}'))
+    _bayes_axis_style(axes)
+
+
+def _bayes_move_bar(axes, model, limit):
+    """The 90% move range in %, on a scale shared by every model so their widths compare."""
+    axes.set_xlim(-limit, limit)
+    axes.axvline(0, color='#555555', linewidth=1.2, zorder=1)
+    if model['move'] is None:
+        axes.text(0.5, 0.5, 'not yet available (volatility warming up)', transform=axes.transAxes,
+                  ha='center', va='center', fontsize=13, color='#6b7075')
+    else:
+        low, high = (100 * value for value in model['move'])
+        colour = BAYES_MODEL_COLOURS[model['key']]
+        axes.barh(0.5, high - low, left=low, height=0.55, color=colour, alpha=0.35, edgecolor=colour,
+                  linewidth=2, zorder=2)
+    axes.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f'{value:+g}%' if value else '0%'))
+    _bayes_axis_style(axes)
+
+
+def _bayes_card(figure, left, model, summary, limit):
+    """One model's column: its question, up-probability and tag, both scales and the model's health."""
+    width, colour = BAYES_CARD_WIDTH, BAYES_TAG_COLOURS[model['tag']]
+    figure.text(left, 0.868, textwrap.fill(model['title'], BAYES_TITLE_WRAP), fontsize=17,
+                fontweight='bold', color='#1f3864', va='top', linespacing=1.25)
+    figure.text(left, 0.818, f"{model['p']:.1%}", fontsize=38, fontweight='bold', color=colour, va='top')
+    figure.text(left + 0.087, 0.8, 'chance of\nan up close', fontsize=14, color='#454c50', va='center',
+                linespacing=1.15)
+    figure.text(left + width, 0.8, f" {model['tag']} ", fontsize=20, fontweight='bold', color='white',
+                ha='right', va='center', bbox=dict(boxstyle='round,pad=0.35', facecolor=colour, edgecolor='none'))
+    figure.text(left, 0.765, f"90% credible interval {model['low']:.1%} to {model['high']:.1%} "
+                             f"(width {100 * (model['high'] - model['low']):.1f} pts)", fontsize=14, va='top')
+    figure.text(left, 0.742, f"{model['tag']}: {model['tag_reason']}", fontsize=13.5, color=colour, va='top')
+    _bayes_probability_bar(figure.add_axes((left, 0.668, width, 0.052)), model, summary)
+    if model['move'] is None:
+        move = '90% move range: not yet available'
+    else:
+        move = f"90% move range {model['move'][0]:+.2%} to {model['move'][1]:+.2%}"
+        if model['points'] is not None:
+            move += f" ({model['points'][0]:+,.0f} to {model['points'][1]:+,.0f} points)"
+        move += ' from the open' if model['key'] == 'B' else ''
+    figure.text(left, 0.636, move, fontsize=14, va='top')
+    _bayes_move_bar(figure.add_axes((left, 0.583, width, 0.03)), model, limit)
+    health = (f"Base rate {model['base']:.1%} (\u25b2); remembers {model['remembered']:,.0f} {model['unit']}; "
+              f"particle ESS {model['ess']:,.0f} of {summary['particles']:,}; last retrain {model['last_retrain']}")
+    below = _bayes_wrap(figure, left, 0.553, health, 86, fontsize=12.5, color='#454c50')
+    drivers = model['driver_texts']
+    _bayes_wrap(figure, left, below - 0.006, f"Top drivers: {', '.join(drivers) if drivers else 'none'}", 86,
+                fontsize=12.5, color='#24282b')
+
+
+def _bayes_price_chart(axes, summary):
+    """Recent closes, then fans from the last close to the 90% ranges of the next close (A) and of the
+    weekly block-end close; the two forecast columns are spaced apart, not to scale in sessions."""
+    history = summary['history']
+    closes = np.asarray(history['close'][-BAYES_PRICE_SESSIONS:], dtype=float)
+    dates = pd.to_datetime(history['dates'][-BAYES_PRICE_SESSIONS:])
+    n, last = len(closes), summary['last_close']
+    axes.plot(np.arange(n), closes, color='#24282b', linewidth=2, marker='o', markersize=3.5, zorder=4,
+              label='Close')
+    axes.axhline(last, color='#888888', linestyle=':', linewidth=1.3, zorder=1,
+                 label=f'Last close {_price_text(last)}')
+    span, ticks = [closes.min(), closes.max(), last], {}
+    ranged = [model for model in summary['models'] if model['points'] is not None]
+    for model in sorted(ranged, key=lambda model: model['key'] != 'W'):   # Weekly's wider fan underneath
+        low, high = (last + move for move in model['points'])
+        span += [low, high]
+        weekly = model['key'] == 'W'
+        spot = n - 1 + BAYES_FUTURE_STEP * (2 if weekly else 1)
+        colour = BAYES_MODEL_COLOURS[model['key']]
+        when = _bayes_day(model['end'], '%d %b')
+        ticks[spot] = f"{when}\n{('expiry' if model['expiry'] else 'week end') if weekly else 'next close'}"
+        axes.fill([n - 1, spot, spot], [last, high, low], color=colour, alpha=0.12, linewidth=0, zorder=1)
+        axes.vlines(spot, low, high, color=colour, linewidth=12, alpha=0.5, zorder=2,
+                    label=f"{'Weekly' if weekly else 'A'}: {when} close, 90% range")
+        axes.hlines([low, high], spot - 0.45, spot + 0.45, color=colour, linewidth=2.5, zorder=3)
+        for value in (low, high):
+            axes.annotate(_price_text(value), (spot, value), xytext=(11, 0), textcoords='offset points',
+                          ha='left', va='center', fontsize=12.5, fontweight='bold', color=colour)
+    right = n - 1 + 2 * BAYES_FUTURE_STEP + 6.5
+    axes.axvspan(n - 0.5, right, color='#eef2f8', zorder=0)
+    spread = (max(span) - min(span)) or last * 0.02
+    axes.set_ylim(min(span) - 0.08 * spread, max(span) + 0.3 * spread)   # Headroom for the legend
+    axes.set_xlim(-0.8, right)
+    marks = sorted(set(range(n - 1, -1, -10)))
+    axes.set_xticks(marks + sorted(ticks))
+    axes.set_xticklabels([f'{day:%d %b}' for day in dates[marks]] + [ticks[spot] for spot in sorted(ticks)])
+    for tick in axes.get_xticklabels()[len(marks):]:
+        tick.set_fontweight('bold')
+    axes.yaxis.set_major_formatter(FuncFormatter(lambda value, _: _price_text(value)))
+    axes.tick_params(labelsize=12.5)
+    axes.grid(axis='y', color='#d5dadd', alpha=0.6)
+    axes.spines[['top', 'right']].set_visible(False)
+    handles, labels = axes.get_legend_handles_labels()
+    order = sorted(range(len(labels)), key=lambda i: (labels[i].startswith('Weekly'), labels[i].startswith('A:')))
+    axes.legend([handles[i] for i in order], [labels[i] for i in order], fontsize=12, loc='upper left',
+                ncol=2, framealpha=0.9)
+
+
+def _bayes_value_text(row):
+    if not row['present']:
+        return row['status'].replace('absent: ', ''), '#8a8f94'
+    text = ('yes' if row['value'] else 'no') if row['flag'] else f"{row['value']:+.2f}\u03c3"
+    return text, '#24282b'
+
+
+def _bayes_inputs_panel(figure, summary):
+    """Each input's value and evidence beside bars of its push on each model's up-probability."""
+    left, bottom, width, height = BAYES_PANEL
+    rows, models = summary['inputs'], summary['models']
+    count = max(len(rows), 1)
+    size = float(np.clip(height * figure.get_figheight() * 72 / (count + 1.2) / 1.9, 8, 13.5))
+    bars_width = len(models) * BAYES_PUSH_WIDTH + max(len(models) - 1, 0) * BAYES_PUSH_GAP
+    table = figure.add_axes((left, bottom, width - bars_width - 0.012, height))
+    limits = (count - 0.5, -1.6)
+
+    def stripes(axes):
+        axes.set_ylim(*limits)
+        axes.axhspan(-1.6, -0.5, color='#4472c4', zorder=0)
+        for row in range(0, count, 2):
+            axes.axhspan(row - 0.5, row + 0.5, color='#f3f4f6', zorder=0)
+
+    stripes(table)
+    table.set_xlim(0, 1)
+    table.axis('off')
+    for title, x, align in (('Input', 0.01, 'left'), ('Used by', 0.27, 'left'), ('Value', 0.43, 'left'),
+                            ('Evidence day', 0.86, 'right'), ('week', 0.995, 'right')):
+        table.text(x, -1.05, title, ha=align, va='center', fontsize=size, fontweight='bold', color='white')
+    used = {'day': 'A, B', 'week': 'Weekly', 'both': 'A, B, Weekly'}
+    for y, row in enumerate(rows):
+        value, shade = _bayes_value_text(row)
+        if row['provisional']:
+            value, shade = f'{value} *', '#b45309'
+        table.text(0.01, y, row['name'], va='center', fontsize=size, fontweight='bold')
+        table.text(0.27, y, used[row['horizon']], va='center', fontsize=size, color='#454c50')
+        table.text(0.43, y, value, va='center', fontsize=size, color=shade)
+        for x, group in ((0.86, 'day'), (0.995, 'week')):
+            evidence = row[group]
+            table.text(x, y, '\u2013' if evidence is None else f'{evidence:,.0f}', ha='right', va='center',
+                       fontsize=size, color='#454c50')
+    if not rows:
+        table.text(0.5, 0, 'No inputs enabled: every model uses its base rate only', ha='center',
+                   va='center', fontsize=size, color='#6b7075')
+
+    pushes = [abs(push['pts']) for model in models for push in model['pushes'] if push['present']]
+    limit = max(pushes + [0.5]) * 2.1
+    start = left + width - bars_width
+    for number, model in enumerate(models):
+        axes = figure.add_axes((start + number * (BAYES_PUSH_WIDTH + BAYES_PUSH_GAP), bottom,
+                                BAYES_PUSH_WIDTH, height))
+        stripes(axes)
+        axes.set_xlim(-limit, limit)
+        axes.axis('off')
+        axes.vlines(0, -0.5, count - 0.5, color='#9aa0a6', linewidth=1, zorder=1)
+        name = 'Weekly' if model['key'] == 'W' else model['key']
+        axes.text(0, -1.05, f'Push on {name}', ha='center', va='center', fontsize=size, fontweight='bold',
+                  color='white')
+        by_name = {push['name']: (i, push) for i, push in enumerate(model['pushes'])}
+        for y, row in enumerate(rows):
+            if row['name'] not in by_name:
+                axes.text(0, y, '\u2013', ha='center', va='center', fontsize=size, color='#b0b4b8')
+                continue
+            i, push = by_name[row['name']]
+            if not push['present']:
+                axes.text(0, y, 'absent', ha='center', va='center', fontsize=size * 0.85, color='#8a8f94')
+                continue
+            top = i in model['drivers']
+            colour = BAYES_UP if push['pts'] > 0 else BAYES_DOWN
+            axes.barh(y, push['pts'], height=0.62, color=colour, alpha=0.9 if top else 0.55,
+                      edgecolor='#24282b' if top else colour, linewidth=1.2 if top else 0.5, zorder=2)
+            offset = limit * 0.04 * (1 if push['pts'] >= 0 else -1)
+            label = f"{push['pts']:+.1f}" if abs(push['pts']) >= 0.05 else '0.0'
+            axes.text(push['pts'] + offset, y, label, ha='left' if push['pts'] >= 0 else 'right',
+                      va='center', fontsize=size * 0.9, fontweight='bold' if top else 'normal', zorder=3)
+    figure.text(left, BAYES_LOWER_TOP, "Inputs at the forecast and each one's push on the up-probability "
+                                       "(points; outlined = the top drivers)", fontsize=17, fontweight='bold',
+                va='top', color='#24282b')
+    if summary['provisional']:
+        figure.text(left, bottom - 0.008, f"* Provisional: {', '.join(summary['provisional'])} may change before "
+                                          f"the 9:15 AM open; rerun after the downloader for the final forecast.",
+                    fontsize=12.5, color='#b45309', va='top')
+
+
+def _bayes_header(summary):
+    """(title, subtitle, alert lines) for the page top."""
+    session = pd.Timestamp(summary['session'])
+    title = (f"{summary['symbol']}   Bayesian Forecast   |   for {session:%a %d %b %Y}, before the 9:15 AM "
+             f"IST open   |   last close {summary['last_close']:,.2f} on {_bayes_day(summary['last_day'])}")
+    run = summary.get('run') or {}
+    parts = [f"bayesian-OGN.py ({summary['kind']}), inputs {summary['inputs_file']}"]
+    if run:
+        recomputed, added = run.get('recomputed'), run['added']
+        sessions = f"{added} session{'s' if added != 1 else ''}"
+        if recomputed and recomputed['why'] == 'no saved state yet':
+            state = f"first run: built from the {recomputed['from']} retrain, then {sessions} added"
+        elif recomputed:
+            why = recomputed['why'] if len(recomputed['why']) <= 70 else recomputed['why'][:67] + '...'
+            state = f"recomputed from {recomputed['from']} ({why}), {sessions} added"
+        else:
+            state = f"saved models plus {sessions}"
+        parts.append(f"models through {run['through']} ({state})")
+    parts.append(f"same models and log as python bayesian-OGN.py {summary['symbol']}")
+    alerts = []
+    if summary['stale']:
+        alerts.append(f"Warning: the store's last session ({summary['last_day']}) is older than the last "
+                      f"weekday session ({summary['stale']}): run the downloader first.")
+    if summary['due']:
+        alerts.append(f"Retrain due before this session ({'; '.join(summary['due'])}): applied to this forecast.")
+    review = run.get('review') or []
+    if review:
+        alerts.append(f"Review: closed over 20% away from NSE's Prev Close on {', '.join(review[-5:])}"
+                      f"{f' and {len(review) - 5} earlier days' if len(review) > 5 else ''}: check for an "
+                      f"unadjusted split or bonus.")
+    return title, '   |   '.join(parts), alerts
+
+
+def plot_bayesian_forecast(summary, pdf_pages):
+    """bayesian-OGN.py's forecast card as a page: one column per model, a price chart and the inputs."""
+    figure = plt.figure(figsize=(30, 17), facecolor='white')
+    title, subtitle, alerts = _bayes_header(summary)
+    figure.suptitle(title, fontsize=28, fontweight='bold', y=0.977)
+    figure.text(0.04, 0.937, subtitle, fontsize=15, color='#454c50')
+    if alerts:
+        _bayes_wrap(figure, 0.04, 0.922, '   '.join(alerts), 220, fontsize=14, color='#c62828', fontweight='bold')
+    moves = [abs(value) for model in summary['models'] if model['move'] for value in model['move']]
+    limit = max(moves + [0.005]) * 100 * 1.15
+    for left, model in zip(BAYES_CARD_LEFTS, summary['models']):
+        _bayes_card(figure, left, model, summary, limit)
+    chart = figure.add_axes(BAYES_CHART_AXES)
+    _bayes_price_chart(chart, summary)
+    figure.text(BAYES_CHART_AXES[0], BAYES_LOWER_TOP, 'Where the close may land: 90% move ranges (shaded: ahead)',
+                fontsize=17, fontweight='bold', va='top', color='#24282b')
+    _bayes_inputs_panel(figure, summary)
+    notes = [('Read', "Each column is one question. The band is the 90% credible interval for the chance of "
+                      "an up close, \u25c6 the estimate, \u25b2 the base rate. GREEN or RED needs the whole band in "
+                      "the green or red zone and at most "
+                      f"{100 * summary['max_width']:g} points wide; otherwise GRAY: no signal."),
+             ('Use', "B suits a trade from the 9:15 AM open, Weekly a position held to the block-end close; "
+                     "A also counts the opening gap. Push: how far an input moves the up-probability now."),
+             ('Note', ' '.join(summary['notes']))]
+    y = BAYES_NOTES_TOP
+    for label, text in notes:
+        figure.text(0.04, y, label, fontsize=12.5, fontweight='bold', color='#555555', va='top')
+        y = _bayes_wrap(figure, 0.075, y, text, 250, fontsize=12.5) - 0.004
+    _save_report_page(figure, pdf_pages)
+
+
+def bayesian_analysis(ticker, pdf_pages):
+    """Update the ticker's models as `python bayesian-OGN.py TICKER` does, then draw its card as a page.
+
+    A ticker's first run builds its models (and option-input cache) here, as the command would.
+    """
+    bayes = _bayesian_module()
+    try:
+        result = bayes.train_and_forecast(ticker, card=False)
+    except bayes.UserError as error:
+        print(f"  [bayesian skipped] {str(error).replace(chr(10), chr(10) + '    ')}")
+        return None
+    except Exception as error:
+        print(f"  [bayesian skipped] {type(error).__name__}: {error}")
+        return None
+    summary = result['summary']
+    readings = [f"{'Weekly' if model['key'] == 'W' else model['key']} {model['p']:.1%} "
+                f"[{model['low']:.1%}, {model['high']:.1%}] {model['tag']}" for model in summary['models']]
+    provisional = f"; provisional: {', '.join(summary['provisional'])}" if summary['provisional'] else ''
+    print(f"  [bayesian] forecast for {summary['session']}: {'; '.join(readings)}{provisional}")
+    plot_bayesian_forecast(summary, pdf_pages=pdf_pages)
+    return summary
+
+
+# ---------------------------------------------------------------------------
 # Support / resistance trendlines (scipy pivots + OLS regression)
 # ---------------------------------------------------------------------------
 
@@ -2575,6 +2914,17 @@ def FnOAnalysis(scrip_list=None, single_scrip=None, pdf_path=None,
                 display_bars = (technical_window_bars(Indicatordf['Date'])
                                 if analysis_window is None else len(price_data))
                 plot_chart(Indicatordf, display_bars, Scrip, 0, pdf_pages=pdf_pages)
+
+            # ── Bayesian forecast for the next session (bayesian-OGN.py), single-symbol reports ──
+            if 'bayesian' in REPORT_SECTIONS and single_scrip:
+                if price_data.index[-1] < OHLCdf['Date'].max():
+                    print(f"  [bayesian] Skipped: the window ends {price_data.index[-1]:%Y-%m-%d}, before the "
+                          "latest stored day, and the forecast is for the session after the latest one.")
+                else:
+                    try:
+                        bayesian_analysis(Scrip, pdf_pages=pdf_pages)
+                    except (ValueError, KeyError) as e:
+                        print(f"  [bayesian skipped] {e}")
 
             # ── Swing-trading pages, on all history up to the range end ───
             swing_pages = [(name, page) for name, page in (
@@ -4694,6 +5044,7 @@ def main():
     Usage:
         python Option-OGN.py                          # PDF, all FnO
         python Option-OGN.py WTI                      # full analysis, one symbol
+        python Option-OGN.py NIFTY                    # ... page 2: bayesian-OGN.py's forecast (NSE index or stock)
         python Option-OGN.py WTI 250d                 # one symbol, last 250 trading days
         python Option-OGN.py WTI 350d-25d             # ... 350 back to 25 back (latest 25 excluded)
         python Option-OGN.py WTI Jan2026              # ... January 2026 (also Jan2026-Mar2026)

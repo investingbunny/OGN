@@ -19,7 +19,8 @@ python diagnose_store.py --deep 10 --timing # read-only health/cost report
 python bayesian-OGN.py NIFTY                # Bayesian next-day/weekly odds
 ```
 
-Bayesian forecasts: [daily routine](#daily-routine), [decision matrix](#decision-matrix) and
+Bayesian forecasts: [daily routine](#daily-routine), [decision matrix](#decision-matrix),
+[forecast page](#forecast-page-in-the-option-ogn-report) (page 2 of `python Option-OGN.py NIFTY`) and
 [maintenance and tuning](#maintenance-and-tuning).
 
 **Before downloading:** `MarketData_Parquet` must exist under
@@ -109,13 +110,14 @@ live overlays do not add it; a snapshot with no outliers still counts when refer
 PDF metadata also records this provenance as `Keywords: live_data`.
 The console prints each saved PDF's full path, including custom relative names.
 
-Page order: technical/audit -> candlesticks -> swing structure -> pivots -> formations -> max pain & PCR
+Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report) -> candlesticks
+-> swing structure -> pivots -> formations -> max pain & PCR
 -> trendlines -> volatility -> guide -> option IV by
 expiry -> optional comparison. PDFs append Japan (3 pages), US Schiller (2), India Schiller (2), once each.
 Macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
 
 In [Option-OGN.py](Option-OGN.py), comment `REPORT_SECTIONS` entries to disable sections:
-`technical`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
+`technical`, `bayesian`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
 `volatility`, `volatility_guide`, `option_overlay`, `comparison`,
 `japan_macro`, `schiller_macro`, `india_schiller`. `VOLATILITY_PANELS` controls individual panels.
 Unavailable sections print a reason without removing other pages.
@@ -193,7 +195,7 @@ no latest volume: omit volume row. Trendlines use scipy pivots and numpy regress
 
 ### Swing-Trading Pages
 
-Four pages follow the technical page. Each shows the last six calendar months (`SWING_WINDOW_MONTHS = 6`)
+Four pages follow the technical page (and the Bayesian forecast page, when shown). Each shows the last six calendar months (`SWING_WINDOW_MONTHS = 6`)
 or a single-symbol window, is computed on all history up to the range end (nothing after it) and ends
 with a *How to read this page* block: what is drawn, how to read it, and the current numbers.
 
@@ -795,16 +797,22 @@ Each trading day, between GIFT Nifty's 2:45 AM close and the 9:15 AM IST open:
 ```powershell
 cd C:\Personal\OGN                # the scripts folder
 python "OGN v2.0-download.py"     # 1. bring MarketData_Parquet up to date
-python bayesian-OGN.py NIFTY      # 2. update NIFTY's models and print its forecast card
-python bayesian-OGN.py RELIANCE   # 3. optional: one command per extra ticker
+python Option-OGN.py NIFTY        # 2. PDF report; page 2 is NIFTY's forecast (add --live for live option IV)
+python Option-OGN.py RELIANCE     # 3. optional: one report per extra ticker
 ```
+
+Step 2 updates the ticker's models and logs its forecast exactly as `python bayesian-OGN.py NIFTY` does,
+then draws the card as [page 2](#forecast-page-in-the-option-ogn-report). A ticker's first report builds
+its models, and reading its option chain for the first time can take a few minutes. The standalone
+command still prints the same card as text, e.g. for troubleshooting; running both is harmless (the
+second adds 0 sessions).
 
 Nothing is copied or edited day to day. An evening run gives a preview, but inputs marked `*` can still
 change, so rerun both commands in the morning. Each forecast is also logged in `Bayesian\forecasts.csv`.
 
 ### Decision matrix
 
-| The card shows | Meaning | Decision |
+| The card (or page 2) shows | Meaning | Decision |
 |---|---|---|
 | `Warning: the store's last session (…) is older than …` | The data store is behind | Run the downloader, then the forecast again |
 | Inputs marked `*`, `Provisional: may change before the 9:15 AM open` | A source hadn't posted (US session, GIFT Nifty, a late NSE file) | Rerun both commands nearer 9:15; if still `*`, treat the card as preliminary |
@@ -819,6 +827,26 @@ change, so rerun both commands in the morning. Each forecast is also logged in `
 Use the line that matches the trade: **B** for a trade from the 9:15 open to the close (A's edge partly
 comes from the opening gap, which can't be traded); **Weekly** for a position held to the expiry close;
 **A** as context. The 90% move range is the likely size of the move, e.g. for stops and targets.
+
+### Forecast page in the Option-OGN report
+
+`python Option-OGN.py <TICKER>` (with or without `--live`) draws the card after the technical page:
+
+- **Header:** forecast session, last close, how the models were updated (first run, recomputed and why,
+  or saved models plus new sessions) and the card's warnings in red.
+- **One column per question** (A, B, Weekly): the up-probability, coloured by its tag, and why the tag;
+  a 0–100% scale with the red (<48%) and green (>52%) zones, the 90% credible interval as a band,
+  ◆ the estimate and ▲ the base rate; the 90% move range on a scale shared by the three columns; the
+  base rate, memory, particle ESS, last retrain and top drivers.
+- **Where the close may land:** recent closes with fans to the 90% price ranges of the next close (A) and
+  of the block-end close (Weekly). The two forecast columns are spaced apart, not to scale in sessions.
+- **Inputs:** each input's value now (σ, yes/no for flags, or why it is absent), which models use it,
+  its evidence, and bars of its push on each up-probability in points: green up, red down, outlined
+  for the card's top drivers. Provisional values are orange with `*`.
+
+The page needs an NSE index or stock and a report window ending on the latest stored day. Other series
+(e.g. `WTI`), earlier windows (`350d-25d`, `Jan2026`) and the all-FnO report skip it with a console
+note. `--live` doesn't change it yet: the forecast uses stored data only.
 
 ### Maintenance and tuning
 
@@ -857,9 +885,10 @@ sooner after adding inputs to the CSV or when forecasts stay poor for months. Se
        Sort-Object LastWriteTime | Select-Object -Last 1
    Copy-Item $file.FullName "C:\Personal\OGN\bayesian_inputs_${t}.csv"
    ```
-6. Run `python bayesian-OGN.py NIFTY`. It prints `Recomputing from the last scheduled retrain (…)` once
-   (expected), and after step 5 the card reads `Inputs: bayesian_inputs_NIFTY.csv.` Other tickers
-   rebuild on their next run if step 4 changed a setting.
+6. Run `python bayesian-OGN.py NIFTY` (or `python Option-OGN.py NIFTY`). It prints `Recomputing from the
+   last scheduled retrain (…)` once (expected), and after step 5 the card reads
+   `Inputs: bayesian_inputs_NIFTY.csv.` (page 2's subtitle: `inputs bayesian_inputs_NIFTY.csv`). Other
+   tickers rebuild on their next run if step 4 changed a setting.
 
 **B. Other tickers, after A:** tune inputs only, so the shared settings stay NIFTY's:
 

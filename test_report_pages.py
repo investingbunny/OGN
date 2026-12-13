@@ -783,5 +783,122 @@ class MaxPainPageTests(unittest.TestCase):
         self.assertEqual(len(window(curve.iloc[:10], 100.0, 200.0)), 10)
 
 
+class BayesianPageTests(unittest.TestCase):
+    """Page 2: bayesian-OGN.py's forecast card, drawn, on test_bayesian_OGN's synthetic store."""
+
+    @classmethod
+    def setUpClass(cls):
+        import matplotlib
+        matplotlib.use('Agg')
+        import test_bayesian_OGN
+        cls.fixtures = test_bayesian_OGN
+        spec = importlib.util.spec_from_file_location(
+            'ogn_bayesian_page_test', Path(__file__).with_name('Option-OGN.py'))
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.data_root = self.root / 'MarketData_Parquet'
+        self.fixtures.build_store(self.data_root, n=480)
+
+    def report(self, symbol='NIFTY', batch=False, **options):
+        """(pages in order, texts of each saved page, console) of a technical + Bayesian + candlestick report."""
+        frame = pd.read_parquet(self.data_root / 'Indices' / 'Processed' / 'NIFTY.parquet')
+        frame = frame.assign(Date=pd.to_datetime(frame['Date']), Volume=1000.0)
+        order, saved, save = [], [], self.module._save_report_page
+
+        def record(figure, pdf_pages, live_data=False):
+            order.append('bayesian')
+            saved.append(' '.join(text.get_text() for text in figure.texts))
+            save(figure, pdf_pages, live_data)
+
+        with self.fixtures.store_root(self.root), \
+                patch.object(self.module, '_bayesian_module', return_value=self.fixtures.bayes), \
+                patch.object(self.module, 'CHARTS_DIR', self.root / 'charts'), \
+                patch.object(self.module, 'REPORT_SECTIONS', ['technical', 'bayesian', 'candlesticks']), \
+                patch.object(self.module, 'load_analysis_frame', return_value=(frame, 'test')), \
+                patch.object(self.module, 'plot_chart', side_effect=lambda *a, **k: order.append('technical')), \
+                patch.object(self.module, 'candlestick_analysis',
+                             side_effect=lambda *a, **k: order.append('candlesticks')), \
+                patch.object(self.module, '_save_report_page', side_effect=record), \
+                patch.object(self.module.sys, 'stdout', new_callable=io.StringIO) as output:
+            self.module.FnOAnalysis(single_scrip=None if batch else symbol, scrip_list=[symbol] if batch else None,
+                                    **options)
+        return order, saved, output.getvalue()
+
+    def test_page_two_is_the_forecast_and_a_ticker_s_first_report_trains_it(self):
+        order, saved, output = self.report()
+        self.assertEqual(order, ['technical', 'bayesian', 'candlesticks'])
+        self.assertIn('Recomputing from the last scheduled retrain (2021-11-01): no saved state yet.', output)
+        self.assertIn('[bayesian] forecast for 2021-11-18: A ', output)
+        self.assertTrue((self.data_root / 'Bayesian' / 'Models' / 'NIFTY.npz').exists())
+        logged = pd.read_csv(self.data_root / 'Bayesian' / 'forecasts.csv', dtype=str, keep_default_na=False)
+        self.assertEqual(list(logged['session'].unique()), ['2021-11-18'])
+        page = saved[0]
+        self.assertIn('NIFTY   Bayesian Forecast   |   for Thu 18 Nov 2021', page)
+        self.assertIn('first run: built from the 2021-11-01 retrain', page)
+        for row in logged.itertuples():
+            self.assertIn(f'{float(row.p_up):.1%}', page)
+        self.assertEqual(len(list((self.root / 'charts').glob('NIFTY_Analysis_*.pdf'))), 1)
+
+        order, saved, output = self.report()   # Like a second python bayesian-OGN.py NIFTY: nothing new to learn
+        self.assertNotIn('Recomputing', output)
+        self.assertIn('NIFTY: 0 session(s) added', output)
+        self.assertIn('saved models plus 0 sessions', saved[0])
+
+    def test_other_series_earlier_windows_and_batch_runs_skip_the_page(self):
+        order, saved, output = self.report('SPX')
+        self.assertIn("[bayesian skipped] Unknown ticker 'SPX'", output)
+        order, saved, output = self.report(days='100d-5d')
+        self.assertIn('[bayesian] Skipped: the window ends', output)
+        order, saved, output = self.report(batch=True)
+        self.assertNotIn('bayesian', output)
+        self.assertEqual(order, ['technical', 'candlesticks'])
+        self.assertEqual(saved, [])
+        self.assertFalse((self.data_root / 'Bayesian').exists())
+
+    def test_page_draws_the_card_numbers_without_overlaps(self):
+        with self.fixtures.store_root(self.root):
+            summaries = [self.fixtures.quiet(self.fixtures.bayes.train_and_forecast, ticker, card=False)[0]['summary']
+                         for ticker in ('NIFTY', 'STOCK')]
+        for summary in summaries:
+            with self.subTest(symbol=summary['symbol']):
+                document = Mock()
+                self.module.plot_bayesian_forecast(summary, pdf_pages=document)
+                figure = document.savefig.call_args.args[0]
+                figure.canvas.draw()
+                renderer = figure.canvas.get_renderer()
+                texts = [text.get_window_extent(renderer) for text in figure.texts if text.get_text()]
+                blocks = texts + [axes.get_tightbbox(renderer) for axes in figure.axes]
+                for box in blocks:
+                    self.assertTrue(figure.bbox.x0 <= box.x0 and box.x1 <= figure.bbox.x1)
+                    self.assertTrue(figure.bbox.y0 <= box.y0 and box.y1 <= figure.bbox.y1)
+                for first, second in itertools.combinations(blocks, 2):
+                    self.assertFalse(first.overlaps(second))
+                for axes in figure.axes:
+                    area = axes.get_window_extent(renderer)
+                    inside = [text.get_window_extent(renderer) for text in axes.texts if text.get_text()]
+                    for box in inside:
+                        self.assertTrue(area.x0 - 1 <= box.x0 and box.x1 <= area.x1 + 1)
+                    for first, second in itertools.combinations(inside, 2):
+                        self.assertFalse(first.overlaps(second))
+                scales = [axes for axes in figure.axes if any(line.get_marker() == 'D' for line in axes.get_lines())]
+                self.assertEqual(len(scales), len(summary['models']))
+                for axes, model in zip(scales, summary['models']):
+                    estimate = next(line for line in axes.get_lines() if line.get_marker() == 'D')
+                    band, = [bar for bar in axes.patches if abs(bar.get_height() - 0.4) < 1e-9]
+                    self.assertAlmostEqual(estimate.get_xdata()[0], model['p'])
+                    self.assertAlmostEqual(band.get_x(), model['low'])
+                    self.assertAlmostEqual(band.get_width(), model['high'] - model['low'])
+                body = ' '.join(text.get_text() for text in figure.texts)
+                for model in summary['models']:
+                    self.assertIn(f"{model['p']:.1%}", body)
+                    self.assertIn(model['tag_reason'], body)
+                self.assertFalse(self.module.plt.get_fignums())
+
+
 if __name__ == '__main__':
     unittest.main()

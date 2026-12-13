@@ -696,6 +696,35 @@ class ProvisionalTests(StoreTestCase):
         self.assertTrue(logged['provisional'].eq('spx gift_overnight').all())
 
 
+class ForecastSummaryTests(StoreTestCase):
+    def test_a_run_without_the_card_trains_logs_and_returns_what_the_card_prints(self):
+        # Option-OGN.py's page draws this summary; the command prints card_lines of the same data.
+        build_store(self.data_root, n=480)
+        with store_root(self.root):
+            quiet_run, output = quiet(bayes.train_and_forecast, 'NIFTY', card=False)
+            self.assertTrue((self.data_root / 'Bayesian' / 'Models' / 'NIFTY.npz').exists())
+            logged = pd.read_csv(self.data_root / 'Bayesian' / 'forecasts.csv', dtype=str, keep_default_na=False)
+            printed_run, card = quiet(bayes.train_and_forecast, 'NIFTY')
+        self.assertIn('no saved state yet', output)
+        self.assertNotIn('Next day A', output)
+        summary, forecast = quiet_run['summary'], quiet_run['forecast']
+        self.assertEqual(summary['run']['recomputed']['why'], 'no saved state yet')
+        self.assertGreater(summary['run']['added'], 0)
+        self.assertEqual((printed_run['summary']['run']['recomputed'], printed_run['summary']['run']['added']),
+                         (None, 0))
+        self.assertTrue(card.endswith('\n'.join(bayes.card_lines(printed_run['summary'])) + '\n'))
+        self.assertEqual(summary['models'], printed_run['summary']['models'])
+        self.assertEqual(list(logged['model']), [model['model'] for model in summary['models']])
+        for model in summary['models']:
+            item = forecast[model['key']]
+            self.assertEqual((model['p'], model['low'], model['high'], model['tag']),
+                             (item['p'], item['low'], item['high'], item['tag']))
+            self.assertAlmostEqual(model['move'][1], math.expm1(item['move_high']))
+            self.assertEqual(model['tag_reason'], bayes.tag_reason(item['low'], item['high']))
+        self.assertAlmostEqual(summary['history']['close'][-1], summary['last_close'])
+        self.assertEqual(summary['history']['dates'][-1], summary['last_day'])
+
+
 class SmallRuleTests(StoreTestCase):
     def test_ranges_tags_and_the_holdout_guard(self):
         self.assertEqual(bayes.parse_test_range('01012024-31122024'),

@@ -4,7 +4,8 @@ Bayesian up/down odds and move ranges for NSE tickers, from the OGN parquet stor
 
 Module 1, Train & Forecast:  python bayesian-OGN.py NIFTY
     Adds every newly resolved session to the ticker's saved particle clouds, then prints
-    the forecast card for the next session.
+    the forecast card for the next session. Option-OGN.py runs the same step
+    (train_and_forecast with card=False) and draws the card as its report's second page.
 Module 2, Backtest:          python bayesian-OGN.py NIFTY --test 01012024-31122024
     Walk-forward test over a date range. It never reads or writes the saved state.
 
@@ -1333,6 +1334,17 @@ def signal_tag(low: float, high: float) -> str:
     return 'GRAY'
 
 
+def tag_reason(low: float, high: float) -> str:
+    """Why signal_tag gives its tag, in words."""
+    if high - low > MAX_WIDTH:
+        return f"interval {100 * (high - low):.1f} pts wide, over the {100 * MAX_WIDTH:g}-pt limit"
+    if low > LONG_LOWER:
+        return f"whole interval above {100 * LONG_LOWER:g}%"
+    if high < SHORT_UPPER:
+        return f"whole interval below {100 * SHORT_UPPER:g}%"
+    return f"interval not wholly above {100 * LONG_LOWER:g}% or below {100 * SHORT_UPPER:g}%"
+
+
 class Cloud:
     """Weighted particles for one posterior: direction (logistic) or move (Student-t).
 
@@ -1951,85 +1963,139 @@ def last_retrain(engine: Engine, model: str) -> str:
     return 'none'
 
 
-def print_card(bundle: Bundle, engine: Engine, forecast: dict, due: List[str], provisional: Dict[str, str]):
-    data, t = engine.data, bundle.n_hist
-    last_close = bundle.prices.close[-1]
-    say()
-    say(f"{bundle.symbol} ({bundle.kind}): forecast for {day_text(bundle.sessions[t])}, "
-        f"before the 9:15 AM IST open")
-    say(f"Last close {last_close:,.2f} on {day_text(bundle.prices.dates[-1])}. "
-        f"Inputs: {bundle.inputs_path.name}.")
-    expected = np.busday_offset(np.datetime64(datetime.date.today(), 'D'), -1, roll='forward',
-                                holidays=bundle.calendar.holidays)
-    if bundle.prices.dates[-1] < expected:
-        say(f"Warning: the store's last session ({day_text(bundle.prices.dates[-1])}) is older than "
-            f"the last weekday session ({day_text(expected)}): run the downloader first.")
-    if due:
-        say(f"Retrain due before this session ({'; '.join(due)}): applied to this forecast.")
-    say()
+CARD_NOTES = (
+    "A 90% credible interval: given the model and data, there's a 90% probability that the "
+    "true chance of an up close lies inside it. It's a Bayesian credible interval, not a "
+    "frequentist confidence interval.",
+    "Part of A's skill is predicting the opening gap, which can't be traded at 9:15 AM.",
+    "Research estimates, not investment advice.")
+
+
+def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[str],
+                     provisional: Dict[str, str], today=None, history: int = 60) -> dict:
+    """Everything the forecast card shows, as plain data: print_card prints it, Option-OGN.py draws it.
+
+    `history` recent closes, split-adjusted to the last close, come along for Option-OGN.py's chart.
+    """
+    t = bundle.n_hist
+    last_day, last_close = bundle.prices.dates[-1], float(bundle.prices.close[-1])
+    today = np.datetime64(datetime.date.today() if today is None else today, 'D')
+    expected = np.busday_offset(today, -1, roll='forward', holidays=bundle.calendar.holidays)
     week_model = forecast.get('W', {}).get('model')
     evidence = {'day': engine.evidence('A', t - 1)}
     if week_model:
         evidence['week'] = engine.evidence(week_model, t - 1)
-    say("Inputs (value at the forecast, or why absent; evidence = weighted window rows where present)")
-    say(f"  {'name':<24}{'horizon':<9}{'value':<38}{'day':>8}{'week':>8}")
     positions = {group: {j: i for i, j in enumerate(bundle.enabled(group))} for group in ('day', 'week')}
+    inputs = []
     for j, spec in enumerate(bundle.specs):
         if not spec.enabled:
             continue
-        cells = []
+        present = bool(bundle.features.present[t, j])
+        row = {'name': spec.name, 'horizon': spec.horizon, 'flag': spec.flag, 'present': present,
+               'value': float(bundle.features.values[t, j]) if present else None,
+               'status': input_status(bundle, j, t), 'provisional': spec.name in provisional}
         for group in ('day', 'week'):
             i = positions[group].get(j)
-            cells.append(f"{evidence[group][i]:8.0f}" if i is not None and group in evidence else f"{'-':>8}")
-        status = input_status(bundle, j, t) + (' *' if spec.name in provisional else '')
-        say(f"  {spec.name:<24}{spec.horizon:<9}{status:<38}{cells[0]}{cells[1]}")
-    if provisional:
-        say("  * Provisional: may change before the 9:15 AM open; rerun after the downloader for the final forecast.")
-        for name, why in provisional.items():
-            say(f"    {name}: {why}")
+            row[group] = float(evidence[group][i]) if i is not None and group in evidence else None
+        inputs.append(row)
+    models = []
     for key in ('A', 'B', 'W'):
         item = forecast.get(key)
         if not item:
             continue
-        say()
         if key == 'W':
             end = bundle.ends[t]
             known = bundle.expiries is not None and np.isin(end, as_days(bundle.expiries['Expiry']))
-            say(f"Weekly: close on {day_text(end)} ({'expiry' if known else 'week end'}, "
-                f"{item['h']} session{'s' if item['h'] != 1 else ''} left, {item['model']}) "
-                f"above the last close ({last_close:,.2f})")
-        elif key == 'A':
-            say(f"{MODEL_TITLES['A']} ({last_close:,.2f})")
+            title = (f"Weekly: close on {day_text(end)} ({'expiry' if known else 'week end'}, "
+                     f"{item['h']} session{'s' if item['h'] != 1 else ''} left, {item['model']}) "
+                     f"above the last close ({last_close:,.2f})")
         else:
-            say(MODEL_TITLES['B'])
-        say(f"  Up {item['p']:.1%}   90% credible interval {item['low']:.1%} to {item['high']:.1%} "
-            f"(width {100 * (item['high'] - item['low']):.1f} pts)   {item['tag']}")
-        say(f"  {conviction_bar(item['low'], item['p'], item['high'])}")
+            end, known = bundle.sessions[t], False
+            title = f"{MODEL_TITLES['A']} ({last_close:,.2f})" if key == 'A' else MODEL_TITLES['B']
+        move = points = None
         if np.isfinite(item['move_low']):
-            low, high = np.expm1(item['move_low']), np.expm1(item['move_high'])
-            points = '' if key == 'B' else f" ({low * last_close:+,.0f} to {high * last_close:+,.0f} points)"
-            say(f"  90% move range {low:+.2%} to {high:+.2%}{points}")
-        else:
-            say("  90% move range: not yet available (volatility warming up)")
-        unit = 'weeks' if key == 'W' else 'sessions'
-        say(f"  Base rate {item['base']:.1%}; remembers {item['remembered']:,.0f} {unit}; particle ESS "
-            f"{item['ess']:,.0f} of {N_PARTICLES:,}; last retrain {last_retrain(engine, item['model'])}")
-        names = [bundle.specs[j] for j in bundle.enabled(group_of(item['model']))]
+            move = (float(np.expm1(item['move_low'])), float(np.expm1(item['move_high'])))
+            if key != 'B':
+                points = (move[0] * last_close, move[1] * last_close)
+        specs = [bundle.specs[j] for j in bundle.enabled(group_of(item['model']))]
+        scale = 100 * item['p'] * (1 - item['p'])
+        pushes = [{'name': spec.name, 'flag': spec.flag, 'present': bool(item['mask'][i]),
+                   'x': float(item['x'][i]), 'pts': float(scale * item['contrib'][i])}
+                  for i, spec in enumerate(specs)]
         drivers = []
         for i in np.argsort(-np.abs(item['contrib']), kind='stable'):
             if len(drivers) == 3 or abs(item['contrib'][i]) < 1e-9:
                 break
             if item['mask'][i]:
-                value = f"{item['x'][i]:.0f}" if names[i].flag else f"{item['x'][i]:+.1f}σ"
-                drivers.append(f"{names[i].name} {value} "
-                               f"({100 * item['p'] * (1 - item['p']) * item['contrib'][i]:+.1f} pts)")
-        say(f"  Drivers: {', '.join(drivers) if drivers else 'none (no inputs present)'}")
-    say()
-    say("A 90% credible interval: given the model and data, there's a 90% probability that the "
-        "true chance of an up close lies inside it. It's a Bayesian credible interval, not a "
-        "frequentist confidence interval.")
-    say("Part of A's skill is predicting the opening gap, which can't be traded at 9:15 AM.")
-    say("Research estimates, not investment advice.")
+                drivers.append(int(i))
+        models.append({'key': key, 'model': item['model'], 'title': title, 'end': day_text(end),
+                       'expiry': bool(known), 'h': item.get('h'), 'p': float(item['p']),
+                       'low': float(item['low']), 'high': float(item['high']), 'tag': item['tag'],
+                       'tag_reason': tag_reason(item['low'], item['high']), 'move': move, 'points': points,
+                       'base': float(item['base']), 'remembered': float(item['remembered']),
+                       'unit': 'weeks' if key == 'W' else 'sessions', 'ess': float(item['ess']),
+                       'last_retrain': last_retrain(engine, item['model']), 'pushes': pushes,
+                       'drivers': drivers})
+        models[-1]['driver_texts'] = [driver_text(models[-1], i) for i in drivers]
+    recent = slice(max(0, t - history), t)
+    adjusted = bundle.prices.adj_close * (last_close / bundle.prices.adj_close[-1])
+    return {'symbol': bundle.symbol, 'kind': bundle.kind, 'session': day_text(bundle.sessions[t]),
+            'last_day': day_text(last_day), 'last_close': last_close, 'inputs_file': bundle.inputs_path.name,
+            'stale': day_text(expected) if last_day < expected else None, 'due': list(due),
+            'provisional': dict(provisional), 'inputs': inputs, 'models': models, 'particles': N_PARTICLES,
+            'credible': CREDIBLE, 'long_lower': LONG_LOWER, 'short_upper': SHORT_UPPER, 'max_width': MAX_WIDTH,
+            'notes': CARD_NOTES, 'history': {'dates': [day_text(day) for day in bundle.prices.dates[recent]],
+                                             'close': [float(value) for value in adjusted[recent]]}}
+
+
+def driver_text(model: dict, i: int) -> str:
+    """One driver as the card shows it: name, value (σ, or the flag) and push in points."""
+    push = model['pushes'][i]
+    value = f"{push['x']:.0f}" if push['flag'] else f"{push['x']:+.1f}σ"
+    return f"{push['name']} {value} ({push['pts']:+.1f} pts)"
+
+
+def card_lines(summary: dict) -> List[str]:
+    """The forecast card's lines, as `python bayesian-OGN.py TICKER` prints them."""
+    s, last_close = summary, summary['last_close']
+    lines = ['', f"{s['symbol']} ({s['kind']}): forecast for {s['session']}, before the 9:15 AM IST open",
+             f"Last close {last_close:,.2f} on {s['last_day']}. Inputs: {s['inputs_file']}."]
+    if s['stale']:
+        lines.append(f"Warning: the store's last session ({s['last_day']}) is older than "
+                     f"the last weekday session ({s['stale']}): run the downloader first.")
+    if s['due']:
+        lines.append(f"Retrain due before this session ({'; '.join(s['due'])}): applied to this forecast.")
+    lines += ['', "Inputs (value at the forecast, or why absent; evidence = weighted window rows where present)",
+              f"  {'name':<24}{'horizon':<9}{'value':<38}{'day':>8}{'week':>8}"]
+    for row in s['inputs']:
+        cells = [f"{row[group]:8.0f}" if row[group] is not None else f"{'-':>8}" for group in ('day', 'week')]
+        status = row['status'] + (' *' if row['provisional'] else '')
+        lines.append(f"  {row['name']:<24}{row['horizon']:<9}{status:<38}{cells[0]}{cells[1]}")
+    if s['provisional']:
+        lines.append("  * Provisional: may change before the 9:15 AM open; rerun after the downloader for the final forecast.")
+        lines += [f"    {name}: {why}" for name, why in s['provisional'].items()]
+    for model in s['models']:
+        lines += ['', model['title'],
+                  f"  Up {model['p']:.1%}   90% credible interval {model['low']:.1%} to {model['high']:.1%} "
+                  f"(width {100 * (model['high'] - model['low']):.1f} pts)   {model['tag']}",
+                  f"  {conviction_bar(model['low'], model['p'], model['high'])}"]
+        if model['move'] is not None:
+            low, high = model['move']
+            points = '' if model['points'] is None else (f" ({model['points'][0]:+,.0f} to "
+                                                         f"{model['points'][1]:+,.0f} points)")
+            lines.append(f"  90% move range {low:+.2%} to {high:+.2%}{points}")
+        else:
+            lines.append("  90% move range: not yet available (volatility warming up)")
+        lines.append(f"  Base rate {model['base']:.1%}; remembers {model['remembered']:,.0f} {model['unit']}; "
+                     f"particle ESS {model['ess']:,.0f} of {s['particles']:,}; last retrain {model['last_retrain']}")
+        drivers = model['driver_texts']
+        lines.append(f"  Drivers: {', '.join(drivers) if drivers else 'none (no inputs present)'}")
+    return lines + [''] + list(s['notes'])
+
+
+def print_card(summary: dict):
+    for line in card_lines(summary):
+        say(line)
 
 
 def log_forecast(bundle: Bundle, forecast: dict, fp: str, provisional: Dict[str, str]):
@@ -2059,8 +2125,11 @@ def log_forecast(bundle: Bundle, forecast: dict, fp: str, provisional: Dict[str,
     write_atomic(path, lambda target: table.to_csv(target, index=False))
 
 
-def train_and_forecast(ticker: str, rebuild: bool = False) -> dict:
-    """Module 1: add newly resolved sessions to the saved clouds, then forecast the next session."""
+def train_and_forecast(ticker: str, rebuild: bool = False, card: bool = True) -> dict:
+    """Module 1: add newly resolved sessions to the saved clouds, then forecast the next session.
+
+    card=False skips the printed card; Option-OGN.py draws result['summary'] as a report page instead.
+    """
     store = Store()
     bundle = build_bundle(store, ticker, refresh_cache=rebuild)
     for note in bundle.notes:
@@ -2088,12 +2157,15 @@ def train_and_forecast(ticker: str, rebuild: bool = False) -> dict:
             except (KeyError, ValueError) as error:
                 engine = Engine(data)
                 why = f'saved state unusable ({error})'
+    recomputed = None
     if why:
+        recomputed = {'from': day_text(data.dates[start]), 'why': why}
         say(f"  Recomputing from the last scheduled retrain ({day_text(data.dates[start])}): {why}.")
     began = time.time()
     if start <= last:
         engine.run(start, last, start=fresh)
-    say(f"  {bundle.symbol}: {max(0, last - start + 1)} session(s) added in {time.time() - began:.1f}s; "
+    added = max(0, last - start + 1)
+    say(f"  {bundle.symbol}: {added} session(s) added in {time.time() - began:.1f}s; "
         f"models through {day_text(data.dates[last])}.")
     scheduled = last_schedule_index(data.schedule, last)
     lo = state_span(scheduled)
@@ -2105,9 +2177,14 @@ def train_and_forecast(ticker: str, rebuild: bool = False) -> dict:
     save_state(path, engine, meta)
     forecast, due = engine.forecast()
     provisional = provisional_inputs(bundle, bundle.n_hist)
-    print_card(bundle, engine, forecast, due, provisional)
+    summary = forecast_summary(bundle, engine, forecast, due, provisional)
+    summary['run'] = {'added': added, 'through': day_text(data.dates[last]), 'recomputed': recomputed,
+                      'review': list(review)}
+    if card:
+        print_card(summary)
     log_forecast(bundle, forecast, fp, provisional)
-    return {'bundle': bundle, 'engine': engine, 'forecast': forecast, 'path': path, 'provisional': provisional}
+    return {'bundle': bundle, 'engine': engine, 'forecast': forecast, 'path': path, 'provisional': provisional,
+            'summary': summary}
 
 
 # ── Module 2: Backtest (section 7) ──────────────────────────────────────────
