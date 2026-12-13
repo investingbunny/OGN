@@ -878,6 +878,43 @@ revisions are not modeled. Verify the `STRUCTURAL_BREAKS` dates against NSE circ
 chain NSE's Prev Close, normally the adjusted base on ex-dates. Days closing over 20% away from it are
 listed for review (possibly an unadjusted split or bonus).
 
+### Settings search (`bayesian-tune.py`)
+
+[bayesian-tune.py](bayesian-tune.py) searches for the inputs and settings that forecast best out of
+sample. It never edits `bayesian-OGN.py`, the inputs CSV or the saved models.
+
+```powershell
+python bayesian-tune.py NIFTY                         # every stage, two 12-month folds before the holdout
+python bayesian-tune.py NIFTY --stages memory,prior   # chosen stages only
+python bayesian-tune.py NIFTY --models B              # judge changes by model B only
+python bayesian-tune.py NIFTY --holdout-check         # once, with the search's options, when tuning is done
+```
+
+- **Folds:** two 12-month folds (`--folds`, `--fold-months`) ending with the month before the holdout,
+  or `--periods DDMMYYYY-DDMMYYYY,...`. The holdout stays unseen until `--holdout-check`.
+- **Stages:** one group of settings changes at a time, in this order (`--passes 2` repeats memory to
+  prior until nothing changes). The grids sit at the top of the script.
+
+| Stage | Tries | Kept when |
+|---|---|---|
+| memory | `INTERVENTION_KEEP` × `VIX_SHOCK_Z` | the rule holds on log loss |
+| decay | half-life and window, daily (A, B) and weekly separately | the rule holds on log loss |
+| drop | removing each input, repeatedly (backward elimination) | an input stays only if it lowers log loss in every fold or clearly overall |
+| add | each disabled input (`Enabled` = `N`) | the rule holds on log loss |
+| prior | `PRIOR_SD` | the rule holds on log loss |
+| move | `EWMA_LAMBDA` × `RETURN_T_DF` | the rule holds on the interval score of the 90% move ranges |
+| policy | `MAX_WIDTH` and `LONG_LOWER`/`SHORT_UPPER` on the final predictions, no reruns | a profit in every fold with 10+ trades (`--trade-model`, default B); a suggestion only |
+
+- **The rule:** a change must lower the score in every fold, and the 90% block-bootstrap interval of
+  the pooled change must sit below zero (`--rule consistent` drops the second condition).
+- **Speed:** each candidate is a walk-forward, about 30 seconds per 12-month fold on a laptop. Daily
+  and weekly candidates share runs, which spread over CPU count − 1 processes; a full search is about
+  200 runs. Finished runs are cached in `Bayesian\Tuning\Cache`, so an interrupted search resumes and a
+  rerun in the same month is quick.
+- **Output:** the tables, also in `charts\<TICKER>_Bayesian_tuning_<time>.txt` and `.csv`, and
+  `..._inputs.csv`: the inputs file with the chosen `Enabled` and `Horizon`. Recommended settings are
+  printed as lines for the settings block; apply them by hand after `--holdout-check`.
+
 ## Regression Checks
 
 ```powershell

@@ -1,6 +1,7 @@
 """Regression checks for bayesian-OGN.py: look-ahead, release lags, ragged inputs, incremental
 training, SMC exactness, the move model, retrains, weekly blocks, saved state, equities, the
-inputs CSV and the small rules. Every test uses a synthetic store in a temporary folder."""
+inputs CSV and the small rules; and bayesian-tune.py's settings search. Every test uses a
+synthetic store in a temporary folder."""
 
 import contextlib
 import datetime
@@ -33,6 +34,7 @@ def load_script(name, module_name):
 
 
 bayes = load_script('bayesian-OGN.py', 'bayesian_ogn_under_test')
+tuner = load_script('bayesian-tune.py', 'bayesian_tune_under_test')
 
 # Small, fast settings; tests that need others patch them again.
 FAST = dict(N_PARTICLES=300, WINDOW_SESSIONS_DAY=160, WINDOW_SESSIONS_WEEK=420,
@@ -748,6 +750,88 @@ class CommandLineTests(StoreTestCase):
         self.assertEqual(code, 1)
         self.assertIn('Data folder not found', output)
         self.assertFalse(missing.parent.exists())
+
+
+TUNE_CSV = """\
+Enabled,Name,Horizon,Source,Symbol,Column,Transform,ZWindow,LagDays,Pillar,Notes
+Y,spx,day,macro,SPX,Value,logret:1,60,0,3,
+Y,own_ret5,week,target,,Close,logret:5,60,0,own,
+Y,fii_flow,both,macro,FIIBUY|FIISELL,Value,net_share,60,0,1,
+N,us10y,both,macro,US10Y,Value,diff:1,60,1,5,
+"""
+
+
+class TuningTests(StoreTestCase):
+    def test_daily_and_weekly_models_never_share_state(self):
+        # bayesian-tune.py caches the two halves separately and scores one of each per walk-forward.
+        build_store(self.data_root, n=480)
+        lo, hi = 400, 440
+        with store_root(self.root, csv_text=TUNE_CSV):
+            bundle = self.bundle()
+            day, week = bundle.enabled('day'), bundle.enabled('week')
+
+            def run(day_inputs, week_inputs):
+                data = bundle.engine_data(day_inputs, week_inputs)
+                return bayes.walk_forward(data, bayes.last_schedule_index(data.schedule, lo), lo, hi)[0]
+            both, fewer_week, fewer_day = run(day, week), run(day, week[:1]), run(day[:1], week)
+        for t in range(lo, hi + 1):
+            for key in ('A', 'B'):
+                np.testing.assert_array_equal([both[t][key][f] for f in FIELDS], [fewer_week[t][key][f] for f in FIELDS])
+            np.testing.assert_array_equal([both[t]['W'][f] for f in FIELDS], [fewer_day[t]['W'][f] for f in FIELDS])
+        self.assertTrue(any(both[t]['A']['p'] != fewer_day[t]['A']['p'] for t in range(lo, hi + 1)))
+
+    def test_a_derived_bundle_matches_a_rebuilt_one(self):
+        build_store(self.data_root, n=480)
+        changed = {'EWMA_LAMBDA': 0.9, 'VIX_SHOCK_Z': 2.5}
+        with store_root(self.root, csv_text=TUNE_CSV):
+            store = bayes.Store()
+            base = quiet(bayes.build_bundle, store, 'NIFTY')[0]
+            with patch.multiple(bayes, **changed):
+                rebuilt = quiet(bayes.build_bundle, bayes.Store(), 'NIFTY')[0]
+                with patch.dict(tuner._WORKER, derived={}):
+                    derived = tuner._derive(bayes, base, {'bundle_key': tuple(changed.items()),
+                                                          'shocks': bayes.vix_shock_days(store)})
+        self.assertFalse(np.array_equal(derived.vol, base.vol, equal_nan=True))
+        np.testing.assert_array_equal(derived.vol, rebuilt.vol)
+        np.testing.assert_array_equal(derived.C, rebuilt.C)
+        self.assertEqual(derived.reasons, rebuilt.reasons)
+        for model, rows in rebuilt.rows.items():
+            for name in ('dec', 'res', 'y', 'u', 'r'):
+                np.testing.assert_array_equal(getattr(derived.rows[model], name), getattr(rows, name))
+
+    def test_a_search_keeps_the_driver_and_resumes_from_its_cache(self):
+        build_store(self.data_root, n=700)
+        with store_root(self.root, csv_text=TUNE_CSV), \
+                patch.object(bayes, 'load_state', side_effect=AssertionError('load_state')), \
+                patch.object(bayes, 'save_state', side_effect=AssertionError('save_state')):
+            result, output = quiet(tuner.tune, bayes, 'NIFTY', stages=('drop', 'policy'), folds=2, fold_months=3,
+                                   workers=1)
+            again, _ = quiet(tuner.tune, bayes, 'NIFTY', stages=('drop', 'policy'), folds=2, fold_months=3,
+                             workers=1)
+            bundle = result['bundle']
+            boundary = tuner.holdout_boundary(bayes, bundle.prices.dates)
+            late = pd.Timestamp(str(boundary + np.timedelta64(10, 'D')))
+            with self.assertRaises(bayes.UserError):
+                tuner.make_folds(bayes, bundle, 2, 3, f'01092021-{late:%d%m%Y}')
+            specs, _ = bayes.read_inputs(result['paths']['inputs'], bayes.Store())
+        names = [spec.name for spec in bundle.specs]
+        self.assertIn(names.index('spx'), result['config'].day)
+        self.assertTrue(all(bundle.prices.dates[fold.hi] <= boundary for fold in result['folds']))
+        self.assertIn('Stage drop', output)
+        self.assertGreater(result['runs'], 0)
+        self.assertEqual(again['runs'], 0)
+        self.assertEqual(again['config'], result['config'])
+        self.assertTrue(all(path.exists() for path in result['paths'].values()))
+        for group in ('day', 'week'):
+            self.assertEqual({spec.name for spec in specs if spec.enabled and spec.in_group(group)},
+                             {names[j] for j in result['config'].inputs(group)})
+
+    def test_policy_tags_follow_signal_tag(self):
+        lows, highs = np.array([0.53, 0.40, 0.45, 0.53, 0.30, 0.56]), np.array([0.60, 0.47, 0.55, 0.80, 0.70, 0.62])
+        for width, long_lower, short_upper in ((0.25, 0.52, 0.48), (0.40, 0.55, 0.45)):
+            with patch.multiple(bayes, MAX_WIDTH=width, LONG_LOWER=long_lower, SHORT_UPPER=short_upper):
+                expected = [bayes.signal_tag(low, high) for low, high in zip(lows, highs)]
+            self.assertEqual(list(tuner.tags(lows, highs, width, long_lower, short_upper)), expected)
 
 
 if __name__ == '__main__':
