@@ -19,6 +19,9 @@ python diagnose_store.py --deep 10 --timing # read-only health/cost report
 python bayesian-OGN.py NIFTY                # Bayesian next-day/weekly odds
 ```
 
+Bayesian forecasts: [daily routine](#daily-routine), [decision matrix](#decision-matrix) and
+[maintenance and tuning](#maintenance-and-tuning).
+
 **Before downloading:** `MarketData_Parquet` must exist under
 `C:\OGN-OneDrive\OneDrive\Github projects\OGN`. Missing store: exit code 1, no creation/download.
 For a fresh install, create an empty folder first; NSE backfills from 2010. Never create a replacement
@@ -784,6 +787,104 @@ Already downloaded, nothing added: `US10Y` (`DGS10`), `US02Y` (`DGS2`), `T10Y2Y`
 [bayesian-OGN.py](bayesian-OGN.py) estimates the odds that an index or stock (from `Indices\Processed`
 or `Equity\Processed`) closes up next session and by its weekly block end. Each comes with a 90% credible
 interval and a 90% range for the move. These are research estimates, not investment advice.
+
+### Daily routine
+
+Each trading day, between GIFT Nifty's 2:45 AM close and the 9:15 AM IST open:
+
+```powershell
+cd C:\Personal\OGN                # the scripts folder
+python "OGN v2.0-download.py"     # 1. bring MarketData_Parquet up to date
+python bayesian-OGN.py NIFTY      # 2. update NIFTY's models and print its forecast card
+python bayesian-OGN.py RELIANCE   # 3. optional: one command per extra ticker
+```
+
+Nothing is copied or edited day to day. An evening run gives a preview, but inputs marked `*` can still
+change, so rerun both commands in the morning. Each forecast is also logged in `Bayesian\forecasts.csv`.
+
+### Decision matrix
+
+| The card shows | Meaning | Decision |
+|---|---|---|
+| `Warning: the store's last session (…) is older than …` | The data store is behind | Run the downloader, then the forecast again |
+| Inputs marked `*`, `Provisional: may change before the 9:15 AM open` | A source hadn't posted (US session, GIFT Nifty, a late NSE file) | Rerun both commands nearer 9:15; if still `*`, treat the card as preliminary |
+| `Recomputing from the last scheduled retrain (…): <reason>` | The saved model is rebuilt: first run, changed settings or inputs, revised data | Nothing; look into it only if it repeats daily with nothing changed |
+| `Review: … over 20% away from NSE's Prev Close` (stocks) | Possibly an unadjusted split or bonus | Check that day's prices before using the stock's card |
+| `Candidate skipped: …` | A disabled input (`N`) has no data file | Ignore, unless you mean to enable it |
+| `Error: Data folder not found` / `Unknown ticker` / `Problems in bayesian_inputs….csv` | Store not synced / typo / bad CSV row | Sync `MarketData_Parquet` / use a suggested name / fix the listed rows. Nothing was written |
+| Tag `GREEN` | The 90% interval sits above 52% (`LONG_LOWER`) and is at most 25 points wide (`MAX_WIDTH`) | The script's long signal |
+| Tag `RED` | The 90% interval sits below 48% (`SHORT_UPPER`) and is at most 25 points wide | The script's short signal |
+| Tag `GRAY` | Neither, often just too wide | No signal: stand aside |
+
+Use the line that matches the trade: **B** for a trade from the 9:15 open to the close (A's edge partly
+comes from the opening gap, which can't be traded); **Weekly** for a position held to the expiry close;
+**A** as context. The 90% move range is the likely size of the move, e.g. for stops and targets.
+
+### Maintenance and tuning
+
+Not daily: about every six months (the final check needs six months the last search never saw), or
+sooner after adding inputs to the CSV or when forecasts stay poor for months. Settings in
+`bayesian-OGN.py` apply to every ticker; inputs can differ per ticker. Details:
+[Settings search](#settings-search-bayesian-tunepy).
+
+**A. NIFTY: settings and inputs**
+
+1. Search, 15–30 minutes (after Ctrl+C, the same command resumes):
+   ```powershell
+   cd C:\Personal\OGN
+   python "OGN v2.0-download.py"
+   python bayesian-tune.py NIFTY
+   ```
+2. If its `Result` says `Settings: keep the current values` and `Inputs unchanged`, stop here.
+3. Otherwise check once on the latest six months, which the search never saw (a minute or two):
+   ```powershell
+   python bayesian-tune.py NIFTY --holdout-check
+   ```
+   If it prints `Worse than the baseline on the holdout`, stop and change nothing. Otherwise do 4–6.
+4. Settings: for each line under `Recommended settings`, open `bayesian-OGN.py`, find the line that
+   starts with that name (Ctrl+F `INTERVENTION_KEEP =`), replace only the number, keep the comment, save:
+   ```text
+   report:  INTERVENTION_KEEP = 0.75    # now 0.5
+   before:  INTERVENTION_KEEP = 0.5         # Weight kept by rows from before a structural break or VIX shock
+   after:   INTERVENTION_KEEP = 0.75        # Weight kept by rows from before a structural break or VIX shock
+   ```
+   Leave a `Signal policy (suggestion)` line alone: step 3 doesn't test it.
+5. Inputs, only if it printed `Recommended inputs written to`: copy the newest tuning inputs file to
+   `bayesian_inputs_NIFTY.csv` beside the scripts, which then replaces `bayesian_inputs.csv` for NIFTY only:
+   ```powershell
+   $t = 'NIFTY'
+   $file = Get-ChildItem "C:\OGN-OneDrive\OneDrive\Github projects\OGN\charts\${t}_Bayesian_tuning_*_inputs.csv" |
+       Sort-Object LastWriteTime | Select-Object -Last 1
+   Copy-Item $file.FullName "C:\Personal\OGN\bayesian_inputs_${t}.csv"
+   ```
+6. Run `python bayesian-OGN.py NIFTY`. It prints `Recomputing from the last scheduled retrain (…)` once
+   (expected), and after step 5 the card reads `Inputs: bayesian_inputs_NIFTY.csv.` Other tickers
+   rebuild on their next run if step 4 changed a setting.
+
+**B. Other tickers, after A:** tune inputs only, so the shared settings stay NIFTY's:
+
+```powershell
+python bayesian-tune.py RELIANCE --stages drop,add
+python bayesian-tune.py RELIANCE --stages drop,add --holdout-check
+```
+
+Decide as in steps 2–3, then do step 5 with `$t = 'RELIANCE'`. Skip step 4.
+
+**C. Undo:** delete `C:\Personal\OGN\bayesian_inputs_<TICKER>.csv` (that ticker returns to
+`bayesian_inputs.csv`) and put back the old numbers shown after `# now` in
+`charts\<TICKER>_Bayesian_tuning_<time>.txt`. The next forecast rebuilds the saved model by itself.
+
+**D. Occasionally**
+
+- **NSE/SEBI F&O rule change** (expiry day, lot size): in `bayesian-OGN.py`, add a line inside
+  `STRUCTURAL_BREAKS = (…)`, e.g. `('YYYY-MM-DD', 'what changed'),` with the date from the NSE
+  circular, and save. Every model rebuilds on its next run, with older rows counting less
+  (`INTERVENTION_KEEP`).
+- **`python bayesian-OGN.py NIFTY --rebuild`** only if a saved model or the option-chain cache looks
+  wrong; changed settings, inputs and revised data are detected automatically.
+- **`MarketData_Parquet\Bayesian\Tuning\Cache`** only speeds up repeat searches; delete it any time.
+
+### How it works
 
 ```powershell
 python bayesian-OGN.py NIFTY                                     # update the models, print the forecast card
