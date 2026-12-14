@@ -127,11 +127,6 @@ NIFTY_SERIES = {
     },
 }
 
-NIFTY_REPORT_GROUPS = (
-    ('CAPE and NIFTY Valuation', ('INIIMCAPE', 'NIFTYCAPE', 'NIFTYPE', 'NIFTYPB', 'NIFTYPS')),
-    ('Indian Earnings and Inflation', ('NIFTYEPS', 'NIFTYDY', 'NIFTYEY', 'INRBICPI', 'INRBIWPI', 'INCPI')),
-)
-
 
 def nifty_monthly_valuation(index_frame):
     """Select matched NIFTY month-end price/P/E rows with sufficient daily coverage."""

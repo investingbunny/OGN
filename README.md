@@ -11,7 +11,7 @@ FII/DII flows need a free DalalOS key in `DALALOS_API_KEY`
 
 ```powershell
 pip install -r requirements.txt
-python "OGN v2.0-download.py"
+python "OGN v2.0-download.py"               # NSE days plus stale macro series; --force for every series
 python OGN.py                              # store summary
 python Option-OGN.py WTI 250d               # PDF, latest 250 trading days
 python Option-OGN.py List "<file>.parquet" 20 # PDF, latest 20 rows of any Parquet file
@@ -113,14 +113,17 @@ The console prints each saved PDF's full path, including custom relative names.
 Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report) -> candlesticks
 -> swing structure -> pivots -> formations -> max pain & PCR
 -> trendlines -> volatility -> guide -> option IV by
-expiry -> optional comparison. The Japan (3 pages), US Schiller (2) and India Schiller (2) appendices
-are commented out in `REPORT_SECTIONS`, so PDFs skip them; uncomment one to append it once per PDF.
-Their macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
+expiry -> optional comparison -> one Schiller page, once per PDF: US Shiller and Indian NIFTY
+valuations side by side ([US](#us-schiller-valuation) blue, [India](#india-schiller--nifty) green).
+Series without a working source (`schiller_macro.SKIPPED_SERIES`, unconfigured Indian feeds) are named
+in its footer, not drawn. The Japan appendix (3 pages) is commented out in `REPORT_SECTIONS`, so PDFs
+skip it; uncomment it to append it once per PDF.
+Macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
 
 In [Option-OGN.py](Option-OGN.py), comment `REPORT_SECTIONS` entries to disable sections:
 `technical`, `bayesian`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
 `volatility`, `volatility_guide`, `option_overlay`, `comparison`,
-`japan_macro`, `schiller_macro`, `india_schiller`. `VOLATILITY_PANELS` controls individual panels.
+`japan_macro`, `schiller`. `VOLATILITY_PANELS` controls individual panels.
 Unavailable sections print a reason without removing other pages.
 
 ### List Parquet Rows
@@ -508,6 +511,14 @@ Processed path: `MarketData_Parquet\<directory>\Processed`; raw day prefixes:
 Normal downloads include all groups. Group-only switches avoid NSE:
 `--japan-only`, `--schiller-only`, `--india-schiller-only`.
 
+**Only stale series are downloaded.** Most sources publish once a day or less, so re-asking every run
+finds nothing new; a series is downloaded only when a newer observation could exist and it was not
+checked recently (rules below). Skipped series are listed as `Still fresh, not downloaded`. Each
+refreshed series reports what really changed against the stored rows: `+N new` dates, `N revised`
+values, `N relabelled` (same value, new details such as `Source` RBI becoming BIS), or `No change`;
+an unchanged file is not rewritten, so OneDrive has nothing to sync. `--force` downloads every series
+(e.g. `python "OGN v2.0-download.py" --force --japan-only`).
+
 <details>
 <summary>Tickers, source definitions, refresh rules and unavailable indicators</summary>
 
@@ -520,6 +531,24 @@ Normally backfill 50 years (`MACRO_MAX_HISTORY_YEARS`); Yahoo uses max history, 
 Revision overlaps: daily 10 days, monthly/quarterly FRED 400 days, annual World Bank five years.
 Merge on Date/newest row, sort, atomic write; normalize FRED `DATE`/`observation_date`, Yahoo
 `Close`/`Adj Close`, thousands separators, timezone/calendar dates and float values.
+
+Freshness (`_macro_is_fresh`): `Macro\Processed\.last_checked.json` records when each series' source
+last answered (with or without new rows); delete it, or use `--force`, to check everything. A series
+is downloaded when it has no stored rows or record, when its last check is 7 days old (revisions,
+`MACRO_REVISION_RECHECK_DAYS`), or when a newer observation may exist:
+
+| Frequency | Newer observation may exist | Then checked at most every |
+|---|---|---|
+| Daily | The newest day was fetched before 6 AM IST the next day (a session still trading, e.g. Yahoo's partial bar, which every run then fetches again), or the next weekday has begun | 6 hours |
+| Weekly | A week after the newest observation | 1 day |
+| Monthly, quarterly, annual | The next period has ended. A date on the 1st (FRED, World Bank, Shiller) starts its period, so after November 2026 the next value is due from 1 January 2027; a period-end date (BIS quarterly) ends it | 1 day (monthly), 3 days (quarterly), 7 days (annual) |
+
+`MACRO_RECHECK_HOURS` holds the intervals. From three periods (and 30 days) past its due date, a series
+such as the discontinued `INCPI` or `INPOLRATE` gets only the weekly revision check. FRED's daily and
+weekly series carry no `Frequency`, so their date spacing decides. The three Shiller workbook series
+share one download, FBIL series one per product. The CCIL yield follows the daily rule and RBI's home
+page is read at most every 6 hours. The GIFT Nifty quote, NSE holidays, the event table, FII/DII (own
+rules, Pillar 1), ratios, breadth and NIFTY valuations (computed from stored data) run every time.
 
 ### Core Series
 
@@ -594,19 +623,24 @@ API use does not imply Government of Japan guarantees. ESRI XLSX requires openpy
 
 **US Schiller** means Robert **Shiller**, S&P DJI/Multpl; no Indian inputs.
 Example: `python "OGN v2.0-download.py" --schiller-only`;
-`python Option-OGN.py WTI SCHCAPE --periods 120`.
+`python Option-OGN.py WTI SCHCAPE --periods 120`. Reports show the working series on the
+[Schiller page](#analysis-cli) beside the Indian ones.
 
 | Ticker | Metric / Source | Frequency | History |
 |---|---|---|---|
 | `SCHCAPE` | Conventional PE10 / Shiller CAPE | Monthly | Jan 1881 onward |
 | `SCHREAL` | Published real US composite price | Monthly | Jan 1871 onward |
 | `SCHEARN` | Nominal trailing annual earnings / workbook E | Monthly, interpolated | Jan 1871 onward |
-| `SCHEPS` | Single-quarter as-reported S&P 500 EPS / S&P DJI | Quarterly | Unavailable: official XLS HTTP 403, parser unconfigured |
-| `SCHPE` | Trailing P/E / Multpl | Monthly | Jan 1871 onward |
-| `SCHEY` | Earnings yield %, Multpl | Monthly | Jan 1871 onward |
-| `SCHPS` | S&P 500 price/sales / Multpl | Quarterly | Dec 2000 onward, estimates included |
-| `SCHPB` | S&P 500 price/book / Multpl | Quarterly | Dec 1999 onward, estimates included |
-| `SCHBV` | Book value per index share / Multpl | Quarterly | Dec 1999 onward |
+| `SCHEPS` | Single-quarter as-reported S&P 500 EPS / S&P DJI | Quarterly | Skipped: official XLS HTTP 403, parser unconfigured |
+| `SCHPE` | Trailing P/E / Multpl | Monthly | Skipped: multpl.com refuses connections; Jan 1871 onward when it worked |
+| `SCHEY` | Earnings yield %, Multpl | Monthly | Skipped, as `SCHPE`; Jan 1871 onward |
+| `SCHPS` | S&P 500 price/sales / Multpl | Quarterly | Skipped, as `SCHPE`; Dec 2000 onward, estimates included |
+| `SCHPB` | S&P 500 price/book / Multpl | Quarterly | Skipped, as `SCHPE`; Dec 1999 onward, estimates included |
+| `SCHBV` | Book value per index share / Multpl | Quarterly | Skipped, as `SCHPE`; Dec 1999 onward |
+
+`SKIPPED_SERIES` in [schiller_macro.py](schiller_macro.py) lists the skipped tickers (sources checked
+December 2026): downloads never request them, reports leave them out, stored files stay untouched.
+Delete a ticker there to try its source again.
 
 [Shiller's](https://shillerdata.com/) `ie_data.xls` composite is not the modern S&P 500 throughout
 the 1800s. Conventional CAPE != total-return CAPE; real price != total-return index; annual earnings
@@ -619,15 +653,18 @@ Multpl historical [P/E](https://www.multpl.com/s-p-500-pe-ratio/table/by-month),
 [book value](https://www.multpl.com/s-p-500-book-value/table/by-quarter):
 exclude live-date quotes, mark estimates in `Description`; no GuruFocus/paid-export bypass.
 Keep full history, not the 50-year cap. Multpl overlap: 400 days; Shiller workbook: once/group,
-fully revalidated. Rewrite all real-price history together to avoid mixed CPI bases; reject
-truncated stored coverage. HTTP/rate-limit/parse retries preserve files and independent sources.
+fully revalidated, rewritten only when a value changes. Rewrite all real-price history together to
+avoid mixed CPI bases; reject truncated stored coverage. HTTP/rate-limit/parse retries preserve files
+and independent sources.
 
 ### India Schiller / NIFTY
 
 Indian inputs only: no US inputs, Sensex or company-average substitutes.
-`python "OGN v2.0-download.py" --india-schiller-only` refreshes `INCPI` and computes from existing
-`MarketData_Parquet\Indices\Processed\NIFTY.parquet`; no NSE session/backfill.
-Full downloads run this group after NSE index merge.
+`python "OGN v2.0-download.py" --india-schiller-only` refreshes `INCPI` (when stale) and computes from
+existing `MarketData_Parquet\Indices\Processed\NIFTY.parquet`; no NSE session/backfill.
+Full downloads run this group after NSE index merge. Reports show the tickers with a source on the
+[Schiller page](#analysis-cli) beside the US ones; `INIIMCAPE`, `INRBICPI`, `INRBIWPI` and `NIFTYPS`
+are named in its footer.
 
 | Ticker | Metric / Availability |
 |---|---|

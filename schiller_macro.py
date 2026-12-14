@@ -101,10 +101,10 @@ SCHILLER_SERIES = {
     },
 }
 
-SCHILLER_REPORT_GROUPS = (
-    ('CAPE and Long-Run Valuation', ('SCHCAPE', 'SCHREAL', 'SCHPE', 'SCHEY')),
-    ('Earnings, Sales and Book Value', ('SCHEARN', 'SCHEPS', 'SCHPS', 'SCHPB', 'SCHBV')),
-)
+# Broken sources, checked December 2026: S&P DJI's earnings workbook answers HTTP 403 and
+# multpl.com refuses connections. Downloads skip these and the Schiller report page leaves
+# them out; delete a symbol here to try its source again.
+SKIPPED_SERIES = ('SCHEPS', 'SCHPE', 'SCHEY', 'SCHPS', 'SCHPB', 'SCHBV')
 
 
 def parse_multpl_table(content, definition):

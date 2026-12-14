@@ -17,8 +17,9 @@ Report pages: technical -> Bayesian forecast (bayesian-OGN.py's card for the nex
 reports on the latest day) -> candlesticks -> swing structure -> pivots -> formations
 -> max pain & PCR -> trendlines -> volatility -> volatility guide -> option IV
 (next 3 monthly expiries, plus the next 5 expiries when weekly contracts are listed)
--> comparison. The Japan, US Schiller and India Schiller appendices (once per PDF) are
-commented out in REPORT_SECTIONS, so reports skip them. Edit REPORT_SECTIONS to add or drop any page.
+-> comparison -> one Schiller page (US Shiller and Indian NIFTY valuations, once per PDF).
+The Japan appendix is commented out in REPORT_SECTIONS, so reports skip it. Edit
+REPORT_SECTIONS to add or drop any page.
 
 Usage:
     python Option-OGN.py                          # all FnO -> charts/FnO_Analysis_<stamp>.pdf
@@ -206,8 +207,7 @@ REPORT_SECTIONS = [
     'option_overlay',
     'comparison',   # statistical comparison, only when a second symbol is given
     # 'japan_macro',     # Japan macro appendix (3 pages), skipped
-    # 'schiller_macro',  # US Schiller valuation appendix (2 pages), skipped
-    #'india_schiller',
+    'schiller',     # one page of US Shiller and Indian NIFTY valuations, once per PDF
 ]
 
 # ── Trendline page defaults (override on the CLI) ─────────────────────────
@@ -2985,10 +2985,8 @@ def FnOAnalysis(scrip_list=None, single_scrip=None, pdf_path=None,
 
         if 'japan_macro' in REPORT_SECTIONS:
             plot_japan_macro(pdf_pages=pdf_pages)
-        if 'schiller_macro' in REPORT_SECTIONS:
-            plot_schiller_macro(pdf_pages=pdf_pages)
-        if 'india_schiller' in REPORT_SECTIONS:
-            plot_india_schiller(pdf_pages=pdf_pages)
+        if 'schiller' in REPORT_SECTIONS:
+            plot_schiller(pdf_pages=pdf_pages)
         uses_live_data = pdf_pages.infodict().get('Keywords') == 'live_data'
     finally:
         pdf_pages.close()
@@ -4731,12 +4729,21 @@ def volatility_analysis(price_data, ticker, estimator=DEFAULT_ESTIMATOR,
     return profile
 
 
-def _plot_macro_group_pages(group_label, registry, report_groups, subtitle, footer, pdf_pages):
-    """Render a macro group using the shared metadata and missing-data layout."""
+def _plot_macro_group_pages(group_label, registry, report_groups, subtitle, footer, pdf_pages,
+                            columns=2, colours=None):
+    """Render a macro group using the shared metadata and missing-data layout.
+
+    `columns` panels share a row; more than two use smaller text. `colours` maps a symbol to
+    its line colour; otherwise each page has one colour.
+    """
     today = pd.Timestamp(datetime.date.today())
     cutoff = today - pd.DateOffset(years=5)
     summaries = {}
-    colours = ['#236b8e', '#237a62', '#b54446']
+    page_colours = ['#236b8e', '#237a62', '#b54446']
+    pitch = 0.96 / columns
+    title_size, source_size, text_size, label_size = (19, 10.5, 12, 11) if columns <= 2 else (15, 9, 10, 9.5)
+    source_width = int(130 * 2 / columns * 10.5 / source_size)
+    text_width = int(116 * 2 / columns * 12 / text_size)
     for page_number, (group_name, symbols) in enumerate(report_groups, 1):
         figure = plt.figure(figsize=(30, 17), facecolor='white')
         figure.text(0.055, 0.962, f'{group_label} | {group_name}', fontsize=30,
@@ -4744,22 +4751,22 @@ def _plot_macro_group_pages(group_label, registry, report_groups, subtitle, foot
         figure.text(0.055, 0.922,
                     f'{subtitle} | Past 5 years | Report date {today:%Y-%m-%d}',
                     fontsize=14, color='#555b60', va='top')
-        rows = math.ceil(len(symbols) / 2)
+        rows = math.ceil(len(symbols) / columns)
         row_height = 0.82 / rows
         for position, symbol in enumerate(symbols):
             definition = registry[symbol]
-            left = 0.055 + (position % 2) * 0.48
-            top = 0.875 - (position // 2) * row_height
-            figure.text(left, top, f"{symbol} | {definition['name']}", fontsize=19,
+            left = 0.055 + (position % columns) * pitch
+            top = 0.875 - (position // columns) * row_height
+            figure.text(left, top, f"{symbol} | {definition['name']}", fontsize=title_size,
                         fontweight='bold', color='#24282b', va='top')
             source_label = (f"{definition['source']} | {definition['series']} | "
                             f"{definition['frequency']}")
-            figure.text(left, top - 0.026, textwrap.fill(source_label, 130),
-                        fontsize=10.5, color='#555b60', va='top')
-            figure.text(left, top - 0.050, textwrap.fill(definition['description'], 116),
-                        fontsize=12, color='#373d41', va='top')
+            figure.text(left, top - 0.026, textwrap.fill(source_label, source_width),
+                        fontsize=source_size, color='#555b60', va='top')
+            figure.text(left, top - 0.050, textwrap.fill(definition['description'], text_width),
+                        fontsize=text_size, color='#373d41', va='top')
             bottom = top - row_height + 0.051
-            axes = figure.add_axes((left + 0.025, bottom, 0.385, row_height - 0.15))
+            axes = figure.add_axes((left + 0.025, bottom, pitch - 0.095, row_height - 0.15))
             frame = pd.DataFrame(columns=['Date', 'Value'])
             status = definition.get('unavailable', 'No stored observations.')
             last_date = None
@@ -4787,15 +4794,16 @@ def _plot_macro_group_pages(group_label, registry, report_groups, subtitle, foot
             if frame.empty:
                 axes.set_axis_off()
                 axes.text(0.5, 0.65, 'Data unavailable', transform=axes.transAxes,
-                          ha='center', va='center', fontsize=19, color='#a34542')
-                axes.text(0.5, 0.36, textwrap.fill(status, 91), transform=axes.transAxes,
-                          ha='center', va='center', fontsize=13, color='#555b60')
+                          ha='center', va='center', fontsize=title_size, color='#a34542')
+                axes.text(0.5, 0.36, textwrap.fill(status, int(91 * 2 / columns * 13 / (text_size + 1))),
+                          transform=axes.transAxes, ha='center', va='center', fontsize=text_size + 1,
+                          color='#555b60')
                 latest_label = f"Unit: {definition['unit']} | No values plotted"
                 if last_date is not None:
                     latest_label += f' | Last stored observation {last_date:%Y-%m-%d}'
                 summaries[symbol] = 'unavailable'
             else:
-                colour = colours[(page_number - 1) % len(colours)]
+                colour = (colours or {}).get(symbol, page_colours[(page_number - 1) % len(page_colours)])
                 if symbol == 'JPPOLRATE':
                     axes.step(frame['Date'], frame['Value'], where='post', color=colour, linewidth=1.6)
                 else:
@@ -4810,19 +4818,19 @@ def _plot_macro_group_pages(group_label, registry, report_groups, subtitle, foot
                 axes.xaxis.set_major_formatter(ConciseDateFormatter(locator))
                 axes.yaxis.set_major_formatter(FuncFormatter(
                     lambda value, position: f'{value:,.2f}' if abs(value) < 10 else f'{value:,.0f}'))
-                axes.tick_params(labelsize=10)
+                axes.tick_params(labelsize=label_size - 1)
                 if frame['Value'].min() < 0 < frame['Value'].max():
                     axes.axhline(0, color='#777777', linewidth=0.7, linestyle='--')
                 age = (today - latest['Date']).days
                 latest_label = (f"Latest: {latest['Value']:,.3f} {definition['unit']} | "
                                 f"Observed {latest['Date']:%Y-%m-%d} | {age} days old")
                 summaries[symbol] = 'plotted'
-            figure.text(left + 0.025, bottom - 0.034, latest_label, fontsize=11,
+            figure.text(left + 0.025, bottom - 0.034, latest_label, fontsize=label_size,
                         color='#454c50', va='top')
         figure.text(0.055, 0.025, footer,
-                    fontsize=11, color='#555b60')
+                    fontsize=11, color='#555b60', va='bottom')
         figure.text(0.945, 0.025, f'{group_label} {page_number}/{len(report_groups)}',
-                    fontsize=11, color='#555b60', ha='right')
+                    fontsize=11, color='#555b60', ha='right', va='bottom')
         _save_report_page(figure, pdf_pages)
     return summaries
 
@@ -4837,24 +4845,39 @@ def plot_japan_macro(pdf_pages):
         pdf_pages=pdf_pages)
 
 
-def plot_schiller_macro(pdf_pages):
-    """Render the US-only Schiller valuation group from cached history."""
-    return _plot_macro_group_pages(
-        'US Schiller', schiller_macro.SCHILLER_SERIES, schiller_macro.SCHILLER_REPORT_GROUPS,
-        'US equity valuation | Robert Shiller, S&P and Multpl',
-        'Observation periods, not release dates. Sources may revise estimates. '
-        'US prices, earnings and inflation remain separate from Indian valuations.',
-        pdf_pages=pdf_pages)
+# Panel order of the Schiller page: comparable US and Indian measures side by side. Series
+# without a working source are left out (see plot_schiller); one missing here goes last.
+SCHILLER_PAGE_ORDER = (
+    'SCHCAPE', 'NIFTYCAPE', 'INIIMCAPE', 'SCHPE', 'NIFTYPE', 'SCHPB', 'NIFTYPB', 'SCHPS', 'NIFTYPS',
+    'SCHEARN', 'SCHEPS', 'NIFTYEPS', 'SCHEY', 'NIFTYEY', 'NIFTYDY', 'SCHBV', 'SCHREAL', 'INCPI',
+    'INRBICPI', 'INRBIWPI',
+)
+SCHILLER_US_COLOUR, SCHILLER_INDIA_COLOUR = '#236b8e', '#237a62'
 
 
-def plot_india_schiller(pdf_pages):
-    """Render Indian-only valuations, distinguishing published CAPE from estimates."""
+def plot_schiller(pdf_pages):
+    """One page of cached US Shiller and Indian NIFTY valuations, never mixing the two markets.
+
+    Series with no working source (schiller_macro.SKIPPED_SERIES, or no configured provider)
+    are named in the footer instead of drawn as empty panels. Up to three rows of panels.
+    """
+    us, india = schiller_macro.SCHILLER_SERIES, nifty_macro.NIFTY_SERIES
+    registry = {**us, **india}
+    working = [symbol for symbol, definition in registry.items()
+               if definition['provider'] is not None and symbol not in schiller_macro.SKIPPED_SERIES]
+    symbols = ([symbol for symbol in SCHILLER_PAGE_ORDER if symbol in working]
+               + [symbol for symbol in working if symbol not in SCHILLER_PAGE_ORDER])
+    left_out = [symbol for symbol in registry if symbol not in working]
+    footer = ('Observation periods, not release dates. US (blue) and Indian (green) prices, earnings '
+              'and inflation stay separate. NIFTYCAPE is an estimate, not IIM/NSE published CAPE; '
+              'the Indian CPI ends March 2025.')
+    if left_out:
+        footer += f"\nLeft out, no working source: {', '.join(left_out)}."
+    colours = {symbol: SCHILLER_US_COLOUR if symbol in us else SCHILLER_INDIA_COLOUR for symbol in symbols}
     return _plot_macro_group_pages(
-        'India Schiller', nifty_macro.NIFTY_SERIES, nifty_macro.NIFTY_REPORT_GROUPS,
-        'Indian market valuation | NSE NIFTY, Indian inflation and requested research sources',
-        'Indian inputs only. NIFTYCAPE is an estimate, not IIM/NSE published CAPE. '
-        'CPI ends March 2025; index and earnings-methodology changes affect comparability.',
-        pdf_pages=pdf_pages)
+        'Schiller', registry, (('US and India Valuation', tuple(symbols)),),
+        'US: Robert Shiller workbook | India: NSE NIFTY and OECD India CPI',
+        footer, pdf_pages=pdf_pages, columns=max(2, math.ceil(len(symbols) / 3)), colours=colours)
 
 
 # ---------------------------------------------------------------------------

@@ -7,7 +7,8 @@ Author: Hariram (Modernized from original OGN v2.0)
 This script downloads Equity (CM), Derivatives (FO), and Indices data from the NSE website.
 It supports both legacy archive formats and the new UDiFF format (from January 2024).
 It also refreshes macro and market-regime pillar sources (FRED, Yahoo Finance, FBIL, BIS,
-CCIL, NSE IX, DalalOS FII/DII flows, and NSE's holiday and participant open-interest reports).
+CCIL, NSE IX, DalalOS FII/DII flows, and NSE's holiday and participant open-interest reports);
+a macro series is downloaded only while it may hold new data (`--force` downloads all).
 Data is stored in Parquet format for optimal space and performance.
 """
 
@@ -121,6 +122,22 @@ MACRO_REFRESH_OVERLAP_DAYS = 10
 FRED_REVISION_OVERLAP_DAYS = 400
 # World Bank restates annual series for several years after first publication.
 WORLDBANK_REVISION_OVERLAP_DAYS = 1825
+
+# Freshness: a macro series is downloaded only while it may be stale (see _macro_is_fresh).
+# This file in Macro/Processed keeps when each series' source last answered; --force ignores it.
+MACRO_CHECKS_FILE = ".last_checked.json"
+# Shortest wait between checks of a series whose next observation is due but not yet published.
+MACRO_RECHECK_HOURS = {'Daily': 6, 'Weekly': 24, 'Monthly': 24, 'Quarterly': 72, 'Annual': 168}
+# Every series is checked at least this often, which picks up revisions of stored observations.
+MACRO_REVISION_RECHECK_DAYS = 7
+# From this many periods (and 30 days) past its due date, a series, such as a discontinued
+# one, is checked only for revisions.
+MACRO_OVERDUE_PERIODS = 3
+# A daily value fetched before 6 AM IST the next day may come from a session still trading
+# (US cash and CME futures close between 1:30 and 3:30 AM IST), so it is fetched again.
+MACRO_SETTLE_HOURS = 30
+MACRO_PERIODS = {'Weekly': pd.DateOffset(weeks=1), 'Monthly': pd.DateOffset(months=1),
+                 'Quarterly': pd.DateOffset(months=3), 'Annual': pd.DateOffset(years=1)}
 
 # Comment out any line below to skip that FRED series.
 # Format: (stored symbol, FRED series ID, display name, unit)
@@ -515,6 +532,7 @@ class NSEMarketDataDownloader:
     REQUEST_DELAY = 0.15  # Minimum seconds between requests (per-thread)
     BATCH_COOLDOWN = 0.5  # Seconds to pause between download batches
     SESSION_REFRESH_AFTER = 150  # Re-init session after this many requests
+    force_refresh = False  # --force: download every macro series, fresh or not
 
     def __init__(self, initialize_nse: bool = True):
         self.session = requests.Session()
@@ -3085,14 +3103,175 @@ class NSEMarketDataDownloader:
         last = pd.Timestamp(existing['Date'].max())
         return (last - pd.Timedelta(days=overlap_days)).date()
 
+    @staticmethod
+    def _macro_frequency(stored: pd.DataFrame, declared: str = '') -> str:
+        """`declared`, else the stored Frequency, else the frequency the dates' spacing shows.
+
+        FRED's daily and weekly series store no Frequency, so their spacing decides.
+        """
+        labels = [declared, stored['Frequency'].iloc[-1] if 'Frequency' in stored.columns else '']
+        for label in labels:
+            if label in MACRO_RECHECK_HOURS:
+                return label
+        gaps = pd.to_datetime(pd.Series(stored['Date'].tail(13))).diff().dt.days.dropna()
+        step = gaps.median() if not gaps.empty else 1
+        for frequency, longest in (('Daily', 4), ('Weekly', 10), ('Monthly', 45), ('Quarterly', 135)):
+            if step <= longest:
+                return frequency
+        return 'Annual'
+
+    @staticmethod
+    def _macro_is_fresh(last: datetime.date, frequency: str,
+                        checked: Optional[datetime.datetime], now: datetime.datetime) -> bool:
+        """Whether a series whose newest observation is `last` can skip its download at `now`.
+
+        It is stale, and downloaded, when it was never checked, or last checked
+        MACRO_REVISION_RECHECK_DAYS ago (revisions), or when a newer observation may exist:
+        - Daily: the newest day was fetched before it settled (MACRO_SETTLE_HOURS), as a
+          market still trading keeps changing it; or the next weekday has begun.
+        - Otherwise the next period has ended. An observation dated the 1st (FRED's monthly,
+          quarterly and annual dates) covers the period that starts then; others end theirs.
+        A due observation may not be published yet, so it is looked for once per
+        MACRO_RECHECK_HOURS. From MACRO_OVERDUE_PERIODS periods (and 30 days) past its due
+        date, such as a discontinued series, it waits for the revision check.
+        """
+        if checked is None or not (datetime.timedelta(0) <= now - checked
+                                   < datetime.timedelta(days=MACRO_REVISION_RECHECK_DAYS)):
+            return False
+        if frequency == 'Daily':
+            settled = (datetime.datetime.combine(last, datetime.time(), tzinfo=now.tzinfo)
+                       + datetime.timedelta(hours=MACRO_SETTLE_HOURS))
+            if checked < settled:
+                return False
+            due = pd.Timestamp(last) + pd.offsets.BDay(1)
+            overdue = due + pd.offsets.BDay(MACRO_OVERDUE_PERIODS)
+        else:
+            step = MACRO_PERIODS[frequency]
+            periods = 2 if frequency != 'Weekly' and last.day == 1 else 1
+            due = pd.Timestamp(last) + step * periods
+            overdue = due + step * MACRO_OVERDUE_PERIODS
+        today = pd.Timestamp(now.date())
+        if today < due or today >= max(overdue, due + pd.Timedelta(days=30)):
+            return True
+        return now - checked < datetime.timedelta(hours=MACRO_RECHECK_HOURS[frequency])
+
+    def _macro_checks(self) -> Dict[str, datetime.datetime]:
+        """When each series' source last answered, from MACRO_CHECKS_FILE (read once per run)."""
+        path = MACRO_PROCESSED / MACRO_CHECKS_FILE
+        cached = getattr(self, '_checks_cache', None)
+        if cached is not None and cached[0] == path:
+            return cached[1]
+        checks = {}
+        if path.exists():
+            try:
+                for key, stamp in json.loads(path.read_text(encoding='utf-8')).items():
+                    moment = datetime.datetime.fromisoformat(stamp)
+                    checks[key] = moment if moment.tzinfo else moment.replace(tzinfo=IST)
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                checks = {}
+                print(f"  {MACRO_CHECKS_FILE} unreadable, so every macro series is checked: "
+                      f"{type(e).__name__}: {e}", flush=True)
+        self._checks_cache = (path, checks)
+        return checks
+
+    def _record_macro_check(self, *keys: str):
+        """Stamps `keys` as checked now: their source answered, with or without new rows."""
+        checks = self._macro_checks()
+        now = datetime.datetime.now(IST)
+        checks.update(dict.fromkeys(keys, now))
+        path = MACRO_PROCESSED / MACRO_CHECKS_FILE
+        temp = path.with_name(path.name + '.tmp')
+        try:
+            temp.write_text(json.dumps({key: stamp.isoformat(timespec='seconds')
+                                        for key, stamp in sorted(checks.items())}, indent=1),
+                            encoding='utf-8')
+            os.replace(temp, path)
+        except OSError as e:
+            temp.unlink(missing_ok=True)
+            print(f"  Check of {', '.join(keys)} not recorded, so the next run checks again: "
+                  f"{type(e).__name__}: {e}", flush=True)
+
+    def _macro_checked_within(self, key: str, hours: float) -> bool:
+        """Whether `key` was checked less than `hours` ago (never with --force)."""
+        checked = self._macro_checks().get(key)
+        if self.force_refresh or checked is None:
+            return False
+        since = datetime.datetime.now(IST) - checked
+        return datetime.timedelta(0) <= since < datetime.timedelta(hours=hours)
+
+    def _macro_dates(self, symbol: str) -> Optional[pd.DataFrame]:
+        """Date and Frequency of a stored Macro series: enough to judge freshness, at a
+        fraction of _macro_read's cost. None when absent, unreadable or empty."""
+        path = MACRO_PROCESSED / f"{symbol}.parquet"
+        try:
+            names = pq.read_schema(path).names
+            frame = pd.read_parquet(path, engine='pyarrow',
+                                    columns=[column for column in ('Date', 'Frequency') if column in names])
+            dates = pd.to_datetime(frame['Date'], errors='coerce', utc=True).dt.tz_convert(None).dt.normalize()
+        except Exception:
+            return None
+        frame = frame.assign(Date=dates.dt.date)[dates.notna()].sort_values('Date', kind='stable')
+        return frame if not frame.empty else None
+
+    def _macro_fresh(self, key: str, stored: Optional[pd.DataFrame], frequency: str = '') -> bool:
+        """Whether series `key` can skip its download now (see _macro_is_fresh).
+
+        `stored` needs Date (and Frequency, if any), as from _macro_dates. Never with --force,
+        or without stored rows.
+        """
+        if self.force_refresh or stored is None or stored.empty:
+            return False
+        return self._macro_is_fresh(stored['Date'].max(), self._macro_frequency(stored, frequency),
+                                    self._macro_checks().get(key), datetime.datetime.now(IST))
+
+    @staticmethod
+    def _print_fresh(symbols: List[str]):
+        if symbols:
+            print(f"  Still fresh, not downloaded ({len(symbols)}): {', '.join(symbols)}.", flush=True)
+
+    @staticmethod
+    def _macro_changes(stored: pd.DataFrame, combined: pd.DataFrame) -> tuple:
+        """(new, revised, relabelled) rows of `combined` against `stored`, both normalized.
+
+        New: dates `stored` lacks. Revised: a changed value, or a stored date dropped.
+        Relabelled: the same value with other columns changed, e.g. Source RBI becoming BIS.
+        """
+        if stored.empty:
+            return len(combined), 0, 0
+        merged = stored.merge(combined, on='Date', how='outer', suffixes=('_stored', ''),
+                              indicator=True)
+        both = merged['_merge'].eq('both')
+        same_value = merged['Value_stored'].eq(merged['Value'])
+        labels = pd.concat([merged[f'{column}_stored'].ne(merged[column])
+                            for column in MACRO_STRING_COLUMNS], axis=1).any(axis=1)
+        return (int(merged['_merge'].eq('right_only').sum()),
+                int(merged['_merge'].eq('left_only').sum() + (both & ~same_value).sum()),
+                int((both & same_value & labels).sum()))
+
+    @staticmethod
+    def _macro_change_line(symbol: str, combined: pd.DataFrame, fetched: str) -> str:
+        """The `[SYMBOL]` line for a written series: what changed against the stored rows, if anything."""
+        new, revised, relabelled = combined.attrs.get('changes', (0, 0, 0))
+        span = f"{len(combined):,} total ({combined['Date'].min()} to {combined['Date'].max()})"
+        if not (new or revised or relabelled):
+            return f"  [{symbol}] No change: {fetched} matched the stored rows; {span}."
+        parts = [f"+{new:,} new" if new else '', f"{revised:,} revised" if revised else '',
+                 f"{relabelled:,} relabelled" if relabelled else '']
+        return f"  [{symbol}] {', '.join(part for part in parts if part)} ({fetched}) -> {span}."
+
     def _macro_write(self, symbol: str, new_df: pd.DataFrame,
-                     existing: Optional[pd.DataFrame]) -> pd.DataFrame:
-        """Merges new rows into a stored Macro series and writes atomically."""
+                     existing: Optional[pd.DataFrame], replace: bool = False) -> pd.DataFrame:
+        """Merges new rows into a stored Macro series and writes atomically, if anything changed.
+
+        `replace` keeps only the new rows (a full-history refresh). attrs['changes'] of the
+        returned frame holds _macro_changes against `existing`; when all are 0 the stored file
+        is left as it is, so an unchanged series is not rewritten (or synced again).
+        """
+        stored = self._macro_normalize(existing)
         combined = self._macro_normalize(new_df)
-        if existing is not None and not existing.empty:
+        if not replace and not stored.empty:
             # New rows go last so drop_duplicates(keep='last') prefers them.
-            combined = self._macro_normalize(
-                pd.concat([self._macro_normalize(existing), combined], ignore_index=True))
+            combined = self._macro_normalize(pd.concat([stored, combined], ignore_index=True))
         if combined.empty:
             raise DownloadFailedError(f"No usable rows to write for {symbol}")
 
@@ -3101,14 +3280,17 @@ class NSEMarketDataDownloader:
             if not populated.empty:
                 combined.loc[combined[col] == '', col] = populated.iloc[-1]
 
-        target = MACRO_PROCESSED / f"{symbol}.parquet"
-        temp_target = target.with_suffix('.parquet.tmp')
-        try:
-            combined.to_parquet(temp_target, engine='pyarrow', compression='zstd', index=False)
-            temp_target.replace(target)
-        except Exception:
-            temp_target.unlink(missing_ok=True)
-            raise
+        changes = self._macro_changes(stored, combined)
+        if stored.empty or any(changes):
+            target = MACRO_PROCESSED / f"{symbol}.parquet"
+            temp_target = target.with_suffix('.parquet.tmp')
+            try:
+                combined.to_parquet(temp_target, engine='pyarrow', compression='zstd', index=False)
+                temp_target.replace(target)
+            except Exception:
+                temp_target.unlink(missing_ok=True)
+                raise
+        combined.attrs['changes'] = changes
         return combined
 
     def download_japan_series(self, symbol: str, start_date: datetime.date) -> Optional[pd.DataFrame]:
@@ -3166,23 +3348,31 @@ class NSEMarketDataDownloader:
         raise DownloadFailedError(f'Japan download failed for {symbol}: {last_error}')
 
     def update_japan_series(self):
-        """Refresh the Japan group with common metadata and isolated failures."""
+        """Refresh the stale Japan series with common metadata and isolated failures."""
         print('\n--- Japan Macro and Carry Trade ---', flush=True)
+        fresh = []
         for symbol, definition in japan_macro.JAPAN_SERIES.items():
             if definition['provider'] is None:
                 print(f"  [{symbol}] Unavailable: {definition['unavailable']}", flush=True)
                 continue
             try:
+                derived = definition['provider'] == 'Derived'
+                if not derived and self._macro_fresh(symbol, self._macro_dates(symbol), definition['frequency']):
+                    fresh.append(symbol)
+                    continue
                 existing = self._macro_read(symbol)
                 overlap = definition.get(
                     'overlap_days', MACRO_REFRESH_OVERLAP_DAYS
                     if definition['provider'] == 'Yahoo' else FRED_REVISION_OVERLAP_DAYS)
                 start = self._macro_incremental_start(existing, overlap)
-                if start is None or definition.get('full_refresh') or definition['provider'] == 'Derived':
+                full = start is None or definition.get('full_refresh') or derived
+                if full:
                     start = (pd.Timestamp(datetime.date.today())
                              - pd.DateOffset(years=MACRO_MAX_HISTORY_YEARS)).date()
                 frame = self.download_japan_series(symbol, start)
                 if frame is None or frame.empty:
+                    if not derived:
+                        self._record_macro_check(symbol)
                     reason = definition.get('unavailable', f'No new data since {start}.')
                     print(f'  [{symbol}] {reason}', flush=True)
                     continue
@@ -3193,16 +3383,22 @@ class NSEMarketDataDownloader:
                 frame = self._macro_normalize(frame)
                 frame = frame[(frame['Date'] >= start) & np.isfinite(frame['Value'])]
                 if frame.empty:
+                    if not derived:
+                        self._record_macro_check(symbol)
                     print(f'  [{symbol}] No usable observations since {start}.', flush=True)
                     continue
                 combined = self._macro_write(symbol, frame, existing)
-                print(f"  [{symbol}] +{len(frame):,} rows -> {len(combined):,} total "
-                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                if not derived:
+                    self._record_macro_check(symbol)
+                scope = 'computed' if derived else 'fetched' if full else f'fetched from {start}'
+                print(self._macro_change_line(symbol, combined, f"{len(frame):,} rows {scope}"),
+                      flush=True)
             except Exception as error:
                 print(f'  [{symbol}] Update failed; stored data retained: '
                       f'{type(error).__name__}: {error}', flush=True)
+        self._print_fresh(fresh)
 
-    def _write_valuation_series(self, symbol, definition, frame, existing):
+    def _write_valuation_series(self, symbol, definition, frame, existing, scope='fetched'):
         """Apply the shared schema and atomic write to a market-specific valuation."""
         if frame is None or frame.empty:
             print(f"  [{symbol}] {definition.get('unavailable', 'No usable source observations.')}", flush=True)
@@ -3217,14 +3413,13 @@ class NSEMarketDataDownloader:
         frame = frame[np.isfinite(frame['Value']) & (frame['Date'] <= datetime.date.today())]
         if frame.empty:
             raise DownloadFailedError(f'No finite historical observations for {symbol}')
-        if definition.get('full_refresh') and existing is not None and not existing.empty:
+        replace = bool(definition.get('full_refresh'))
+        if replace and existing is not None and not existing.empty:
             if (frame['Date'].min() > existing['Date'].min()
                     or frame['Date'].max() < existing['Date'].max()):
                 raise DownloadFailedError(f'Truncated full-history response for {symbol}; stored history retained')
-            existing = None
-        combined = self._macro_write(symbol, frame, existing)
-        print(f"  [{symbol}] +{len(frame):,} rows -> {len(combined):,} total "
-              f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+        combined = self._macro_write(symbol, frame, existing, replace=replace)
+        print(self._macro_change_line(symbol, combined, f"{len(frame):,} rows {scope}"), flush=True)
         return combined
 
     def download_schiller_series(self, symbol, start_date, workbook_cache=None):
@@ -3262,16 +3457,30 @@ class NSEMarketDataDownloader:
         raise DownloadFailedError(f'US Schiller download failed for {symbol}: {last_error}')
 
     def update_schiller_series(self):
-        """Refresh the US group without clipping nineteenth-century source history."""
+        """Refresh the stale US series without clipping nineteenth-century source history.
+
+        schiller_macro.SKIPPED_SERIES (sources that fail) are not requested. The three Shiller
+        workbook series share one download, so a stale one refreshes all three.
+        """
         print('\n--- US Schiller Valuation ---', flush=True)
+        series = {symbol: definition for symbol, definition in schiller_macro.SCHILLER_SERIES.items()
+                  if symbol not in schiller_macro.SKIPPED_SERIES}
+        stale = {symbol for symbol, definition in series.items()
+                 if not self._macro_fresh(symbol, self._macro_dates(symbol), definition['frequency'])}
+        workbook_stale = any(definition['provider'] == 'Shiller' and symbol in stale
+                             for symbol, definition in series.items())
         workbook_cache = {}
         workbook_failed = False
-        for symbol, definition in schiller_macro.SCHILLER_SERIES.items():
+        fresh = []
+        for symbol, definition in series.items():
             if definition['provider'] is None:
                 print(f"  [{symbol}] Unavailable: {definition['unavailable']}", flush=True)
                 continue
             if definition['provider'] == 'Shiller' and workbook_failed:
                 print(f'  [{symbol}] Workbook unavailable; stored history retained.', flush=True)
+                continue
+            if not (workbook_stale if definition['provider'] == 'Shiller' else symbol in stale):
+                fresh.append(symbol)
                 continue
             try:
                 existing = self._macro_read(symbol)
@@ -3280,33 +3489,48 @@ class NSEMarketDataDownloader:
                     start = datetime.date(1871, 1, 1)
                 frame = self.download_schiller_series(symbol, start, workbook_cache)
                 self._write_valuation_series(symbol, definition, frame, existing)
+                self._record_macro_check(symbol)
             except Exception as error:
                 if definition['provider'] == 'Shiller' and 'shiller' not in workbook_cache:
                     workbook_failed = True
                 print(f'  [{symbol}] Update failed; stored data retained: '
                       f'{type(error).__name__}: {error}', flush=True)
+        self._print_fresh(fresh)
+        skipped = [symbol for symbol in schiller_macro.SCHILLER_SERIES if symbol in schiller_macro.SKIPPED_SERIES]
+        if skipped:
+            print(f"  Skipped, source broken (schiller_macro.SKIPPED_SERIES): {', '.join(skipped)}.",
+                  flush=True)
 
     def update_india_schiller_series(self):
-        """Update Indian-only valuation outputs; never use US inputs or substitutes."""
+        """Update Indian-only valuation outputs; never use US inputs or substitutes.
+
+        INCPI is downloaded only when stale (the FRED step may just have checked it); the
+        valuations are recomputed from stored NSE history and rewritten only when they change.
+        """
         print('\n--- India Schiller / NIFTY Valuation ---', flush=True)
         for symbol, definition in nifty_macro.NIFTY_SERIES.items():
             if definition['provider'] is None:
                 print(f"  [{symbol}] Unavailable: {definition['unavailable']}", flush=True)
         cpi_symbol = nifty_macro.INDIA_CPI_SYMBOL
         cpi = self._macro_read(cpi_symbol)
-        try:
-            definition = nifty_macro.NIFTY_SERIES[cpi_symbol]
-            start = self._macro_incremental_start(cpi, FRED_REVISION_OVERLAP_DAYS)
-            if start is None:
-                start = datetime.date(1960, 1, 1)
-            fresh = self.download_fred_series(
-                cpi_symbol, nifty_macro.INDIA_CPI_SERIES, definition['name'],
-                nifty_macro.INDIA_CPI_UNIT, start)
-            if fresh is not None and not fresh.empty:
-                nifty_macro.validate_india_cpi(fresh)
-            cpi = self._write_valuation_series(cpi_symbol, definition, fresh, cpi)
-        except Exception as error:
-            print(f'  [{cpi_symbol}] Refresh failed; using stored Indian CPI only: {error}', flush=True)
+        definition = nifty_macro.NIFTY_SERIES[cpi_symbol]
+        if self._macro_fresh(cpi_symbol, cpi, definition['frequency']):
+            self._print_fresh([cpi_symbol])
+        else:
+            try:
+                start = self._macro_incremental_start(cpi, FRED_REVISION_OVERLAP_DAYS)
+                if start is None:
+                    start = datetime.date(1960, 1, 1)
+                fresh = self.download_fred_series(
+                    cpi_symbol, nifty_macro.INDIA_CPI_SERIES, definition['name'],
+                    nifty_macro.INDIA_CPI_UNIT, start)
+                if fresh is not None and not fresh.empty:
+                    nifty_macro.validate_india_cpi(fresh)
+                cpi = self._write_valuation_series(cpi_symbol, definition, fresh, cpi,
+                                                   f'fetched from {start}')
+                self._record_macro_check(cpi_symbol)
+            except Exception as error:
+                print(f'  [{cpi_symbol}] Refresh failed; using stored Indian CPI only: {error}', flush=True)
         index_path = INDICES_PROCESSED / 'NIFTY.parquet'
         if not index_path.exists():
             print('  [NIFTY] No stored NSE NIFTY index history. Valuation outputs unavailable.', flush=True)
@@ -3327,18 +3551,24 @@ class NSEMarketDataDownloader:
                 continue
             try:
                 self._write_valuation_series(
-                    symbol, definition, metrics.get(symbol), self._macro_read(symbol))
+                    symbol, definition, metrics.get(symbol), self._macro_read(symbol),
+                    'computed from stored NIFTY history')
             except Exception as error:
                 print(f'  [{symbol}] Update failed; stored data retained: {error}', flush=True)
 
     def update_fred_series(self):
-        """Incrementally refreshes all enabled series in FRED_SERIES."""
+        """Refreshes the stale series in FRED_SERIES (see _macro_is_fresh)."""
         if not FRED_SERIES:
             return
 
         print("\n--- FRED Macro Series ---", flush=True)
+        fresh = []
         for symbol, series_id, name, unit in FRED_SERIES:
             try:
+                if self._macro_fresh(symbol, self._macro_dates(symbol),
+                                     FRED_SERIES_METADATA.get(series_id, ('',))[0]):
+                    fresh.append(symbol)
+                    continue
                 existing = self._macro_read(symbol)
                 overlap_days = (
                     FRED_REVISION_OVERLAP_DAYS
@@ -3352,23 +3582,31 @@ class NSEMarketDataDownloader:
 
                 df = self.download_fred_series(symbol, series_id, name, unit, start)
                 if df is None or df.empty:
+                    self._record_macro_check(symbol)
                     print(f"  [{symbol}] No new data since {start}.", flush=True)
                     continue
 
                 combined = self._macro_write(symbol, df, existing)
-                print(f"  [{symbol}] +{len(df):,} rows from {start} -> {len(combined):,} total "
-                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                self._record_macro_check(symbol)
+                print(self._macro_change_line(symbol, combined, f"{len(df):,} rows fetched from {start}"),
+                      flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
+        self._print_fresh(fresh)
 
     def update_worldbank_series(self):
-        """Incrementally refreshes all enabled series in WORLDBANK_SERIES."""
+        """Refreshes the stale series in WORLDBANK_SERIES (see _macro_is_fresh)."""
         if not WORLDBANK_SERIES:
             return
 
         print("\n--- World Bank Macro Series ---", flush=True)
+        fresh = []
         for symbol, indicator, country, name, unit in WORLDBANK_SERIES:
             try:
+                if self._macro_fresh(symbol, self._macro_dates(symbol),
+                                     WORLDBANK_SERIES_METADATA.get(indicator, ('',))[0]):
+                    fresh.append(symbol)
+                    continue
                 existing = self._macro_read(symbol)
                 start = self._macro_incremental_start(
                     existing, WORLDBANK_REVISION_OVERLAP_DAYS)
@@ -3379,36 +3617,49 @@ class NSEMarketDataDownloader:
                 df = self.download_worldbank_series(
                     symbol, indicator, country, name, unit, start)
                 if df is None or df.empty:
+                    self._record_macro_check(symbol)
                     print(f"  [{symbol}] No new data since {start}.", flush=True)
                     continue
 
                 combined = self._macro_write(symbol, df, existing)
-                print(f"  [{symbol}] +{len(df):,} rows from {start} -> {len(combined):,} total "
-                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                self._record_macro_check(symbol)
+                print(self._macro_change_line(symbol, combined, f"{len(df):,} rows fetched from {start}"),
+                      flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
+        self._print_fresh(fresh)
 
     def update_yahoo_series(self):
-        """Incrementally refreshes all enabled series in YAHOO_SERIES."""
+        """Refreshes the stale series in YAHOO_SERIES (see _macro_is_fresh).
+
+        A bar dated on a day still trading is fetched again on every run until it settles.
+        """
         if not YAHOO_SERIES:
             return
         print("\n--- Yahoo Finance Series ---", flush=True)
+        fresh = []
         for symbol, ticker, name, unit in YAHOO_SERIES:
             try:
+                if self._macro_fresh(symbol, self._macro_dates(symbol), 'Daily'):
+                    fresh.append(symbol)
+                    continue
                 existing = self._macro_read(symbol)
                 start = self._macro_incremental_start(existing)
 
                 df = self.download_yahoo_series(symbol, ticker, name, unit, start)
                 if df is None or df.empty:
+                    self._record_macro_check(symbol)
                     print(f"  [{symbol}] No new data for {ticker}.", flush=True)
                     continue
 
                 combined = self._macro_write(symbol, df, existing)
-                scope = f"from {start}" if start else "full history"
-                print(f"  [{symbol}] +{len(df):,} rows ({scope}) -> {len(combined):,} total "
-                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                self._record_macro_check(symbol)
+                scope = f"from {start}" if start else "(full history)"
+                print(self._macro_change_line(symbol, combined, f"{len(df):,} rows fetched {scope}"),
+                      flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
+        self._print_fresh(fresh)
 
     def _ratio_input(self, symbol: str) -> Optional[pd.DataFrame]:
         """A ratio input: the stored Macro series, else the Close of an NSE index file."""
@@ -3471,8 +3722,9 @@ class NSEMarketDataDownloader:
                 })[MACRO_COLUMNS]
 
                 combined = self._macro_write(symbol, df, existing)
-                print(f"  [{symbol}] +{len(df):,} rows -> {len(combined):,} total "
-                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                scope = f"from {start}" if start is not None else "(full history)"
+                print(self._macro_change_line(symbol, combined, f"{len(df):,} rows computed {scope}"),
+                      flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
 
@@ -3499,22 +3751,26 @@ class NSEMarketDataDownloader:
                 print(f"  {step.__name__} failed; stored data kept: {type(e).__name__}: {e}",
                       flush=True)
 
-    def _write_latest_rows(self, frame: pd.DataFrame):
+    def _write_latest_rows(self, frame: pd.DataFrame) -> List[str]:
         """Stores each symbol of a latest-day Macro frame, keeping each symbol's history.
 
         These sources cannot resend history, so a stored file that cannot be read is
-        left alone rather than replaced by the latest rows.
+        left alone rather than replaced by the latest rows. Returns the symbols stored.
         """
+        stored = []
         for symbol, rows in frame.groupby('Symbol', sort=False):
             try:
                 combined = self._macro_write(symbol, rows, self._macro_read_strict(symbol))
+                stored.append(symbol)
                 latest = rows.iloc[-1]
+                change = '' if any(combined.attrs['changes']) else ', unchanged'
                 print(f"  [{symbol}] {pd.Timestamp(latest['Date']):%Y-%m-%d}: "
-                      f"{latest['Value']:,.4f} {latest['Unit']} -> {len(combined):,} days stored "
+                      f"{latest['Value']:,.4f} {latest['Unit']}{change} -> {len(combined):,} days stored "
                       f"(from {combined['Date'].min()}).", flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed; stored data retained: "
                       f"{type(e).__name__}: {e}", flush=True)
+        return stored
 
     def _dalalos_get(self, params: Dict[str, str], key: str) -> tuple:
         """One DalalOS FII/DII page: (response envelope, credits charged).
@@ -3768,13 +4024,17 @@ class NSEMarketDataDownloader:
         print(f"  DalalOS credits used: {credits}.", flush=True)
 
     def update_fbil_series(self):
-        """Pillar 2: incrementally refreshes FBIL_SERIES, one request series per FBIL product."""
+        """Pillar 2: refreshes the stale FBIL_SERIES, one request series per FBIL product."""
         if not FBIL_SERIES:
             return
         print("\n--- Pillar 2: FBIL Benchmarks (USD/INR Reference Rate, MIBOR, T-Bills) ---", flush=True)
-        existing = {entry[0]: self._macro_read(entry[0]) for entry in FBIL_SERIES}
+        fresh = []
         for product in dict.fromkeys(entry[1] for entry in FBIL_SERIES):
             entries = [entry for entry in FBIL_SERIES if entry[1] == product]
+            if all(self._macro_fresh(entry[0], self._macro_dates(entry[0]), 'Daily') for entry in entries):
+                fresh.extend(entry[0] for entry in entries)
+                continue
+            existing = {entry[0]: self._macro_read(entry[0]) for entry in entries}
             starts = [self._macro_incremental_start(existing[entry[0]]) for entry in entries]
             start = FBIL_HISTORY_START if None in starts else min(starts)
             try:
@@ -3787,20 +4047,24 @@ class NSEMarketDataDownloader:
                 try:
                     frame = self._fbil_frame(rows, symbol, product, field, value, name, unit)
                     if frame.empty:
+                        self._record_macro_check(symbol)
                         print(f"  [{symbol}] No FBIL data since {start}.", flush=True)
                         continue
                     combined = self._macro_write(symbol, frame, existing[symbol])
-                    print(f"  [{symbol}] +{len(frame):,} rows from {start} -> {len(combined):,} total "
-                          f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                    self._record_macro_check(symbol)
+                    print(self._macro_change_line(symbol, combined, f"{len(frame):,} rows fetched from {start}"),
+                          flush=True)
                 except Exception as e:
                     print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
+        self._print_fresh(fresh)
 
     def update_bis_series(self):
         """Pillar 2: refreshes BIS_SERIES, then stores the run date's rate from RBI's home page.
 
         BIS publishes weeks late, so a day RBI stamps (Source RBI) is replaced once BIS
         covers it. The BIS refresh restarts from BIS's own latest row, never from an RBI
-        stamp, so the days between the two are still filled.
+        stamp, so the days between the two are still filled. BIS is asked only while its
+        rows are stale (see _macro_is_fresh); RBI's page once per MACRO_RECHECK_HOURS['Daily'].
         """
         if not BIS_SERIES:
             return
@@ -3815,29 +4079,38 @@ class NSEMarketDataDownloader:
                 continue
             try:
                 from_bis = existing[existing['Source'].eq('BIS')] if existing is not None else None
-                start = self._macro_incremental_start(from_bis)
-                if start is None:
-                    start = (pd.Timestamp(datetime.date.today())
-                             - pd.DateOffset(years=MACRO_MAX_HISTORY_YEARS)).date()
-                frame = self.download_bis_series(definition, start)
-                frame = self._macro_normalize(frame.assign(
-                    Symbol=symbol, Series=definition['series'], Name=definition['name'],
-                    Unit=definition['unit'], Source='BIS', Frequency=definition['frequency'],
-                    Description=definition['description'])) if frame is not None else None
-                if frame is None or frame.empty:
-                    print(f"  [{symbol}] No new BIS data since {start}.", flush=True)
+                if self._macro_fresh(symbol, from_bis, definition['frequency']):
+                    print(f"  [{symbol}] BIS still fresh, not downloaded (BIS rows through "
+                          f"{from_bis['Date'].max()}).", flush=True)
                 else:
-                    existing = self._macro_write(symbol, frame, existing)
-                    print(f"  [{symbol}] +{len(frame):,} BIS rows from {start} -> {len(existing):,} total "
-                          f"({existing['Date'].min()} to {existing['Date'].max()}).", flush=True)
+                    start = self._macro_incremental_start(from_bis)
+                    if start is None:
+                        start = (pd.Timestamp(datetime.date.today())
+                                 - pd.DateOffset(years=MACRO_MAX_HISTORY_YEARS)).date()
+                    frame = self.download_bis_series(definition, start)
+                    frame = self._macro_normalize(frame.assign(
+                        Symbol=symbol, Series=definition['series'], Name=definition['name'],
+                        Unit=definition['unit'], Source='BIS', Frequency=definition['frequency'],
+                        Description=definition['description'])) if frame is not None else None
+                    if frame is None or frame.empty:
+                        print(f"  [{symbol}] No new BIS data since {start}.", flush=True)
+                    else:
+                        existing = self._macro_write(symbol, frame, existing)
+                        print(self._macro_change_line(
+                            symbol, existing, f"{len(frame):,} BIS rows fetched from {start}"), flush=True)
+                    self._record_macro_check(symbol)
             except Exception as e:
                 print(f"  [{symbol}] BIS update failed: {type(e).__name__}: {e}", flush=True)
             if not definition.get('rbi_label'):
                 continue
             try:
                 today = datetime.date.today()
-                if existing is not None and existing['Date'].eq(today).any() \
-                        and existing.loc[existing['Date'].eq(today), 'Source'].eq('BIS').all():
+                stamped = existing is not None and existing['Date'].eq(today).any()
+                if stamped and existing.loc[existing['Date'].eq(today), 'Source'].eq('BIS').all():
+                    continue
+                if stamped and self._macro_checked_within(f"{symbol}:RBI", MACRO_RECHECK_HOURS['Daily']):
+                    print(f"  [{symbol}] RBI home page checked within {MACRO_RECHECK_HOURS['Daily']} hours; "
+                          f"today's rate kept.", flush=True)
                     continue
                 rate = self.download_rbi_rate(definition['rbi_label'])
                 stamp = pd.DataFrame([{
@@ -3848,7 +4121,9 @@ class NSEMarketDataDownloader:
                                    f"replaced by the BIS value once BIS publishes the day.",
                 }])
                 combined = self._macro_write(symbol, stamp, existing)
-                print(f"  [{symbol}] RBI home page {today}: {rate:.2f}% -> {len(combined):,} total.",
+                self._record_macro_check(f"{symbol}:RBI")
+                change = '' if any(combined.attrs['changes']) else ', unchanged'
+                print(f"  [{symbol}] RBI home page {today}: {rate:.2f}%{change} -> {len(combined):,} total.",
                       flush=True)
             except Exception as e:
                 print(f"  [{symbol}] RBI rate not stored: {type(e).__name__}: {e}", flush=True)
@@ -3923,14 +4198,19 @@ class NSEMarketDataDownloader:
         raise DownloadFailedError(f"CCIL table has no {CCIL_10Y_BUCKET} central government security")
 
     def update_ccil_10y(self):
-        """Pillar 2: stores the latest CCIL 10-year benchmark yield."""
+        """Pillar 2: stores the latest CCIL 10-year benchmark yield, when stale."""
         print("\n--- Pillar 2: India 10-Year G-Sec Yield (CCIL, latest day) ---", flush=True)
+        if self._macro_fresh('IN10Y', self._macro_dates('IN10Y'), 'Daily'):
+            self._print_fresh(['IN10Y'])
+            return
         try:
             frame = self.download_ccil_10y()
         except Exception as e:
             print(f"  [IN10Y] Not updated; stored data retained: {type(e).__name__}: {e}", flush=True)
             return
-        self._write_latest_rows(frame)
+        stored = self._write_latest_rows(frame)
+        if stored:
+            self._record_macro_check(*stored)
 
     def download_gift_nifty_quote(self) -> Optional[pd.DataFrame]:
         """The GIFT Nifty quote in NSE's market-status feed (Pillar 3)."""
@@ -4170,8 +4450,8 @@ class NSEMarketDataDownloader:
                                     'Description': description + " Counted from the stored "
                                                    "Equity bhavcopy (Close vs Prev Close)."})
                 combined = self._macro_write(symbol, out, existing[symbol])
-                print(f"  [{symbol}] +{len(frame):,} days -> {len(combined):,} total "
-                      f"({combined['Date'].min()} to {combined['Date'].max()}).", flush=True)
+                print(self._macro_change_line(symbol, combined, f"{len(frame):,} days counted"),
+                      flush=True)
             except Exception as e:
                 print(f"  [{symbol}] Update failed: {type(e).__name__}: {e}", flush=True)
 
@@ -4565,6 +4845,8 @@ class NSEMarketDataDownloader:
         before their first day. One-time repairs for data written by earlier versions
         run first; market-regime pillar sources run before the NSE categories, and
         breadth and sector ratios, which use the NSE days just merged, after them.
+        Macro series are downloaded only while stale (see _macro_is_fresh), and a series
+        file is rewritten only when its rows change.
         """
         print("Starting Incremental Update...")
         t0 = time.time()
@@ -4656,6 +4938,8 @@ def main():
                        help='Refresh only US Schiller valuation sources.')
     group.add_argument('--india-schiller-only', action='store_true',
                        help='Refresh Indian CPI and valuations from stored NSE NIFTY history.')
+    parser.add_argument('--force', action='store_true',
+                        help='Download every macro series, even those still fresh.')
     args = parser.parse_args()
     macro_only = args.japan_only or args.schiller_only or args.india_schiller_only
     try:
@@ -4663,6 +4947,7 @@ def main():
     except FileNotFoundError as e:
         print(f"Error: {e}", flush=True)
         sys.exit(1)
+    downloader.force_refresh = args.force
     print(f"Data folder: {DATA_ROOT}", flush=True)
     if args.japan_only:
         downloader.update_japan_series()

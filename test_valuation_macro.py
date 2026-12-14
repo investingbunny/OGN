@@ -1,5 +1,7 @@
 """Offline regressions for market valuation sources and separate Indian CAPE."""
 
+import contextlib
+import io
 import unittest
 import datetime
 import importlib.util
@@ -131,10 +133,7 @@ class NiftyCapeTests(unittest.TestCase):
         self.assertEqual(metrics['NIFTYEPS']['Value'].tolist(), [50, 50])
         self.assertEqual(metrics['NIFTYPB']['Value'].tolist(), [3, 4])
         self.assertEqual(metrics['NIFTYDY']['Value'].tolist(), [0, 1.2])
-        symbols = [symbol for _, group in nifty_macro.NIFTY_REPORT_GROUPS for symbol in group]
-        self.assertEqual(set(symbols), set(nifty_macro.NIFTY_SERIES))
-        self.assertEqual(len(symbols), len(set(symbols)))
-        self.assertTrue(set(symbols).isdisjoint(schiller_macro.SCHILLER_SERIES))
+        self.assertTrue(set(nifty_macro.NIFTY_SERIES).isdisjoint(schiller_macro.SCHILLER_SERIES))
         self.assertIsNone(nifty_macro.NIFTY_SERIES['INIIMCAPE']['provider'])
         self.assertEqual(nifty_macro.NIFTY_SERIES['NIFTYCAPE']['provider'], 'Derived')
 
@@ -150,6 +149,7 @@ class ValuationUpdateTests(unittest.TestCase):
     def test_us_history_and_revision_merge_preserve_1871(self):
         module = self.module
         downloader = object.__new__(module.NSEMarketDataDownloader)
+        downloader.force_refresh = True  # the second update comes at once, while SCHPE is fresh
         definition = schiller_macro.SCHILLER_SERIES['SCHPE']
         first = pd.DataFrame({'Date': pd.to_datetime(['1871-01-01', '2025-01-01']),
                               'Value': [11.1, 20.0], 'Estimated': [False, True]})
@@ -158,6 +158,7 @@ class ValuationUpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(module, 'MACRO_PROCESSED', Path(directory)), \
                 patch.object(schiller_macro, 'SCHILLER_SERIES', {'SCHPE': definition}), \
+                patch.object(schiller_macro, 'SKIPPED_SERIES', ()), \
                 patch.object(downloader, 'download_schiller_series', side_effect=[first, revised]) as fetch:
             downloader.update_schiller_series()
             downloader.update_schiller_series()
@@ -214,6 +215,24 @@ class ValuationUpdateTests(unittest.TestCase):
             downloader.update_schiller_series()
         fetch.assert_called_once()
 
+    def test_broken_us_sources_are_skipped_without_a_request(self):
+        module = self.module
+        downloader = object.__new__(module.NSEMarketDataDownloader)
+        frame = pd.DataFrame({'Date': pd.to_datetime(['1881-01-01']), 'Value': [10.0]})
+        payload = {symbol: frame for symbol in ['SCHCAPE', 'SCHREAL', 'SCHEARN']}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(module, 'MACRO_PROCESSED', Path(directory)), \
+                patch.object(schiller_macro, 'download_shiller_workbook', return_value=payload), \
+                patch.object(schiller_macro, 'download_multpl_series') as multpl, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            downloader.update_schiller_series()
+            stored = sorted(path.stem for path in Path(directory).glob('*.parquet'))
+        multpl.assert_not_called()
+        self.assertEqual(stored, ['SCHCAPE', 'SCHEARN', 'SCHREAL'])
+        self.assertIn(f"Skipped, source broken (schiller_macro.SKIPPED_SERIES): "
+                      f"{', '.join(schiller_macro.SKIPPED_SERIES)}.", output.getvalue())
+        self.assertNotIn('[SCHEPS] Unavailable', output.getvalue())
+
     def test_failed_series_retains_history_and_other_us_series_continue(self):
         module = self.module
         downloader = object.__new__(module.NSEMarketDataDownloader)
@@ -221,7 +240,8 @@ class ValuationUpdateTests(unittest.TestCase):
         registry = {symbol: schiller_macro.SCHILLER_SERIES[symbol] for symbol in ['SCHPE', 'SCHEY']}
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(module, 'MACRO_PROCESSED', Path(directory)), \
-                patch.object(schiller_macro, 'SCHILLER_SERIES', registry):
+                patch.object(schiller_macro, 'SCHILLER_SERIES', registry), \
+                patch.object(schiller_macro, 'SKIPPED_SERIES', ()):
             downloader._write_valuation_series('SCHPE', registry['SCHPE'], frame, None)
             original = (Path(directory) / 'SCHPE.parquet').read_bytes()
             with patch.object(downloader, 'download_schiller_series', side_effect=[
@@ -282,48 +302,46 @@ class ValuationReportTests(unittest.TestCase):
         cls.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.module)
 
-    def test_indian_and_us_pages_keep_tickers_separate(self):
+    def test_one_schiller_page_shows_both_markets_and_names_series_left_out(self):
         module = self.module
+        definition = schiller_macro.SCHILLER_SERIES['SCHCAPE']
+        today = pd.Timestamp.today().normalize()
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(module, 'MACRO_PROCESSED', Path(directory)), \
                 patch.object(schiller_macro.requests, 'get', side_effect=AssertionError('Charts must be offline')):
-            us_document = Mock()
-            india_document = Mock()
-            us = module.plot_schiller_macro(pdf_pages=us_document)
-            india = module.plot_india_schiller(pdf_pages=india_document)
-        self.assertEqual(set(us), set(schiller_macro.SCHILLER_SERIES))
-        self.assertEqual(set(india), set(nifty_macro.NIFTY_SERIES))
-        self.assertTrue(set(us).isdisjoint(india))
-        self.assertEqual(us_document.savefig.call_count, 2)
-        self.assertEqual(india_document.savefig.call_count, 2)
-        us_text = '\n'.join(text.get_text() for call in us_document.savefig.call_args_list
-                            for text in call.args[0].texts)
-        india_text = '\n'.join(text.get_text() for call in india_document.savefig.call_args_list
-                               for text in call.args[0].texts)
-        self.assertIn('India Schiller', india_text)
-        self.assertIn('NIFTYCAPE |', india_text)
-        self.assertNotIn('SCHCAPE |', india_text)
-        self.assertNotIn('NIFTYCAPE |', us_text)
-        self.assertIn('US Schiller', us_text)
+            pd.DataFrame({'Date': [today - pd.Timedelta(days=60), today - pd.Timedelta(days=30)],
+                          'Value': [30.0, 31.0], 'Unit': definition['unit'], 'Series': definition['series']}
+                         ).to_parquet(Path(directory) / 'SCHCAPE.parquet', index=False)
+            document = Mock()
+            result = module.plot_schiller(pdf_pages=document)
+        self.assertEqual(document.savefig.call_count, 1)
+        working = {symbol for symbol, item in {**schiller_macro.SCHILLER_SERIES, **nifty_macro.NIFTY_SERIES}.items()
+                   if item['provider'] is not None and symbol not in schiller_macro.SKIPPED_SERIES}
+        self.assertEqual(set(result), working)
+        self.assertTrue({'SCHCAPE', 'NIFTYCAPE', 'NIFTYPE', 'INCPI'} <= working)
+        self.assertEqual((result['SCHCAPE'], result['NIFTYPE']), ('plotted', 'unavailable'))
+        text = '\n'.join(label.get_text() for label in document.savefig.call_args.args[0].texts)
+        self.assertIn('Schiller | US and India Valuation', text)
+        self.assertIn('NIFTYCAPE |', text)
+        left_out = next(line for line in text.splitlines() if line.startswith('Left out, no working source:'))
+        for symbol in [*schiller_macro.SKIPPED_SERIES, 'INIIMCAPE', 'NIFTYPS']:
+            self.assertIn(symbol, left_out)
+            self.assertNotIn(f'{symbol} |', text)
         self.assertFalse(module.plt.get_fignums())
 
-    def test_new_appendices_are_once_per_report_and_can_be_disabled(self):
+    def test_schiller_page_is_once_per_report_and_can_be_disabled(self):
         module = self.module
-        with patch.object(module, 'REPORT_SECTIONS', ['schiller_macro', 'india_schiller']), \
+        with patch.object(module, 'REPORT_SECTIONS', ['schiller']), \
                 patch.object(module, 'load_analysis_frame', side_effect=FileNotFoundError('test')), \
                 patch.object(module, 'PdfPages') as document, \
-                patch.object(module, 'plot_schiller_macro') as us, \
-                patch.object(module, 'plot_india_schiller') as india, \
+                patch.object(module, 'plot_schiller') as page, \
                 tempfile.TemporaryDirectory() as directory:
             module.FnOAnalysis(scrip_list=['WTI', 'GLD'], pdf_path=str(Path(directory) / 'report.pdf'))
-            us.assert_called_once_with(pdf_pages=document.return_value)
-            india.assert_called_once_with(pdf_pages=document.return_value)
-            us.reset_mock()
-            india.reset_mock()
+            page.assert_called_once_with(pdf_pages=document.return_value)
+            page.reset_mock()
             with patch.object(module, 'REPORT_SECTIONS', []):
                 module.FnOAnalysis(single_scrip='WTI', pdf_path=str(Path(directory) / 'disabled.pdf'))
-            us.assert_not_called()
-            india.assert_not_called()
+            page.assert_not_called()
 
 
 if __name__ == '__main__':

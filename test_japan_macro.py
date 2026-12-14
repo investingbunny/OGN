@@ -199,6 +199,7 @@ class JapanRefreshTests(unittest.TestCase):
     def test_refresh_metadata_overlap_and_idempotence(self):
         module = self.module
         downloader = object.__new__(module.NSEMarketDataDownloader)
+        downloader.force_refresh = True  # the second refresh comes at once, while JP10Y is fresh
         registry = {'JP10Y': japan.JAPAN_SERIES['JP10Y']}
         frame = pd.DataFrame({'Date': ['2025-01-01', '2026-08-01'], 'Value': [1.245, 2.94]})
         with tempfile.TemporaryDirectory() as directory, \

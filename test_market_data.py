@@ -1419,5 +1419,104 @@ class MarketRegimePillarTests(unittest.TestCase):
         self.assertIn('6.94% GS 2036', frame['Description'].iloc[0])
 
 
+class MacroFreshnessTests(unittest.TestCase):
+    """Macro series are downloaded only while stale, and rewritten only when they change."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_script('OGN v2.0-download.py', 'ogn_market_data_freshness')
+        cls.rules = cls.module.NSEMarketDataDownloader
+
+    def setUp(self):
+        self.downloader = object.__new__(self.rules)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_freshness_follows_frequency_publication_and_revisions(self):
+        fresh = self.rules._macro_is_fresh
+
+        def at(day, hour=8):  # December 2026, IST; the 14th is a Monday
+            return datetime.datetime(2026, 12, day, hour, tzinfo=self.module.IST)
+        friday, monday = DAY(2026, 12, 11), DAY(2026, 12, 14)
+        self.assertFalse(fresh(friday, 'Daily', None, at(14)))  # never checked
+        # Friday's bar fetched Friday evening may have been a session still trading.
+        self.assertFalse(fresh(friday, 'Daily', at(11, 20), at(12, 10)))
+        # Settled, it needs nothing over the weekend; from Monday, a check every 6 hours.
+        self.assertTrue(fresh(friday, 'Daily', at(12, 10), at(13, 10)))
+        self.assertTrue(fresh(friday, 'Daily', at(14, 8), at(14, 10)))
+        self.assertFalse(fresh(friday, 'Daily', at(14, 8), at(14, 15)))
+        # A bar dated today is still forming: every run fetches it again.
+        self.assertFalse(fresh(monday, 'Daily', at(14, 8), at(14, 9)))
+        # Weekly observations are points in time: the next one is due a week later.
+        self.assertTrue(fresh(DAY(2026, 12, 9), 'Weekly', at(10), at(14)))
+        self.assertFalse(fresh(DAY(2026, 12, 9), 'Weekly', at(15), at(16, 9)))
+        # Dated the 1st, a month runs to its end: December's value is not due before January,
+        # though a week-old check is repeated for revisions.
+        self.assertTrue(fresh(DAY(2026, 11, 1), 'Monthly', at(10), at(14)))
+        self.assertFalse(fresh(DAY(2026, 11, 1), 'Monthly', at(1), at(14)))
+        # October stored, November's value due since December: looked for once a day.
+        self.assertTrue(fresh(DAY(2026, 10, 1), 'Monthly', at(14, 8), at(14, 20)))
+        self.assertFalse(fresh(DAY(2026, 10, 1), 'Monthly', at(13, 8), at(14, 9)))
+        # A quarter-end date ends its quarter: Q3 has been due since 30 September.
+        self.assertFalse(fresh(DAY(2026, 6, 30), 'Quarterly', at(10), at(14)))
+        # Discontinued (OECD India CPI ended March 2025): only the weekly revision check.
+        self.assertTrue(fresh(DAY(2025, 3, 1), 'Monthly', at(13), at(14)))
+        weekly = pd.DataFrame({'Date': pd.date_range('2026-09-02', periods=15, freq='7D').date,
+                               'Frequency': ''})
+        self.assertEqual(self.rules._macro_frequency(weekly), 'Weekly')
+
+    def test_fresh_series_are_skipped_and_unchanged_files_are_not_rewritten(self):
+        module = self.module
+        days = pd.bdate_range(end=datetime.date.today() - datetime.timedelta(days=10), periods=3)
+        first = pd.DataFrame({'Date': days, 'Value': [1.0, 2.0, 3.0]})
+        revised = pd.DataFrame({'Date': [*days[1:], days[-1] + pd.offsets.BDay(1)], 'Value': [2.0, 3.5, 4.0]})
+        path = self.root / 'US02Y.parquet'
+        with patch.object(module, 'MACRO_PROCESSED', self.root), \
+                patch.object(module, 'FRED_SERIES', [('US02Y', 'DGS2', 'US 2-Year Yield', 'Percent')]), \
+                patch.object(self.downloader, 'download_fred_series', side_effect=[first, first, revised]) as fetch, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.downloader.update_fred_series()
+            self.downloader.update_fred_series()
+            self.assertEqual(fetch.call_count, 1)
+            self.assertIn('Still fresh, not downloaded (1): US02Y.', output.getvalue())
+            written = path.stat().st_mtime_ns
+            self.downloader.force_refresh = True
+            self.downloader.update_fred_series()
+            self.assertEqual(path.stat().st_mtime_ns, written)
+            self.assertIn('[US02Y] No change: 3 rows fetched from', output.getvalue())
+            self.downloader.update_fred_series()
+        self.assertIn('[US02Y] +1 new, 1 revised (3 rows fetched from', output.getvalue())
+        self.assertEqual(pd.read_parquet(path)['Value'].tolist(), [1.0, 2.0, 3.5, 4.0])
+        self.assertEqual(set(json.loads((self.root / module.MACRO_CHECKS_FILE).read_text())), {'US02Y'})
+
+    def test_a_new_source_for_the_same_value_is_still_written(self):
+        day = DAY(2026, 10, 19)
+        with patch.object(self.module, 'MACRO_PROCESSED', self.root):
+            stamped = self.downloader._macro_write('INREPO', pd.DataFrame(
+                {'Date': [day], 'Value': [6.0], 'Source': 'RBI'}), None)
+            combined = self.downloader._macro_write('INREPO', pd.DataFrame(
+                {'Date': [day], 'Value': [6.0], 'Source': 'BIS'}), stamped)
+        self.assertEqual(combined.attrs['changes'], (0, 0, 1))
+        self.assertEqual(pd.read_parquet(self.root / 'INREPO.parquet')['Source'].tolist(), ['BIS'])
+
+    def test_force_option_downloads_fresh_series(self):
+        module = load_script('OGN v2.0-download.py', 'ogn_market_data_force')
+        with tempfile.TemporaryDirectory() as tmp:
+            for argv, expected in (([], False), (['--force', '--japan-only'], True)):
+                with self.subTest(argv=argv), patch.object(module, 'DATA_ROOT', Path(tmp)), \
+                        patch.object(module.sys, 'argv', ['OGN v2.0-download.py', *argv]), \
+                        patch.object(module.NSEMarketDataDownloader, '_init_session'), \
+                        patch.object(module.NSEMarketDataDownloader, '_create_dirs'), \
+                        patch.object(module.NSEMarketDataDownloader, 'run_incremental_update', autospec=True) as full, \
+                        patch.object(module.NSEMarketDataDownloader, 'update_japan_series', autospec=True) as japan, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    module.main()
+                    run = full if not argv else japan
+                    self.assertIs(run.call_args.args[0].force_refresh, expected)
+
+
 if __name__ == '__main__':
     unittest.main()
