@@ -1211,6 +1211,35 @@ class MarketRegimePillarTests(unittest.TestCase):
             self.downloader.update_fii_dii_activity()
             self.assertEqual(len(calls), 1)
 
+    def test_fii_dii_waits_before_asking_again_for_a_day_dalalos_has_not_posted(self):
+        module, calls = self.module, []
+        due = self.rules._fii_dii_due_day(datetime.datetime.now(module.IST))
+        start = due - datetime.timedelta(days=30)
+
+        def fetch(first, last, key):
+            calls.append(first)
+            return [], 1  # DalalOS has not posted the newest trading day yet
+        with patch.object(module, 'MACRO_PROCESSED', self.root), \
+                patch.object(module, 'CALENDAR_PROCESSED', self.root / 'Calendar'), \
+                patch.object(module, 'FIIDII_HISTORY_START', start), \
+                patch.object(self.downloader, 'download_fii_dii_window', side_effect=fetch), \
+                patch.dict(os.environ, {'DALALOS_API_KEY': 'isk_live_test'}), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            for symbol in module.FIIDII_SYMBOLS:
+                self.downloader._macro_write(symbol, pd.DataFrame(
+                    {'Date': pd.bdate_range(start, due - datetime.timedelta(days=1)), 'Value': 1.0,
+                     'Source': 'DalalOS (NSE)'}), None)
+            self.downloader.update_fii_dii_activity()
+            self.downloader.update_fii_dii_activity()
+            self.assertEqual(len(calls), 1)
+            self.assertIn(f'DalalOS had no figures for {due}', output.getvalue())
+            self.downloader._macro_checks()['FIIDII'] -= datetime.timedelta(hours=module.FIIDII_RETRY_HOURS)
+            self.downloader.update_fii_dii_activity()
+            self.assertEqual(len(calls), 2)
+            self.downloader.force_refresh = True
+            self.downloader.update_fii_dii_activity()
+            self.assertEqual(len(calls), 3)
+
     def test_fii_dii_backfill_stopped_by_the_quota_resumes_without_gaps(self):
         module, calls = self.module, []
         today = datetime.datetime.now(module.IST).date()
@@ -1501,6 +1530,22 @@ class MacroFreshnessTests(unittest.TestCase):
                 {'Date': [day], 'Value': [6.0], 'Source': 'BIS'}), stamped)
         self.assertEqual(combined.attrs['changes'], (0, 0, 1))
         self.assertEqual(pd.read_parquet(self.root / 'INREPO.parquet')['Source'].tolist(), ['BIS'])
+
+    def test_latest_day_sources_are_read_on_every_run(self):
+        # CCIL and RBI's home page show only the current day; BIS history can wait.
+        today = datetime.date.today()
+        ccil = pd.DataFrame({'Date': [pd.Timestamp(today)], 'Symbol': 'IN10Y', 'Value': [7.2],
+                             'Unit': 'Percent', 'Source': 'CCIL'})
+        bis = pd.DataFrame({'Date': [today - datetime.timedelta(days=60)], 'Value': [5.5]})
+        with patch.object(self.module, 'MACRO_PROCESSED', self.root), \
+                patch.object(self.downloader, 'download_ccil_10y', return_value=ccil) as yields, \
+                patch.object(self.downloader, 'download_bis_series', return_value=bis) as history, \
+                patch.object(self.downloader, 'download_rbi_rate', return_value=6.0) as rbi, \
+                contextlib.redirect_stdout(io.StringIO()):
+            for _ in range(2):
+                self.downloader.update_ccil_10y()
+                self.downloader.update_bis_series()
+        self.assertEqual((yields.call_count, rbi.call_count, history.call_count), (2, 2, 1))
 
     def test_force_option_downloads_fresh_series(self):
         module = load_script('OGN v2.0-download.py', 'ogn_market_data_force')

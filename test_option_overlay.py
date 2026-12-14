@@ -565,6 +565,25 @@ class OptionIntegrationTests(unittest.TestCase):
         np.testing.assert_allclose(row[['RV lower', 'RV median', 'RV upper']].astype(float),
                                    readings.quantile([0.1, 0.5, 0.9]))
 
+    def test_live_snapshot_is_saved_even_when_pricing_fails(self):
+        fetched = pd.Timestamp('2026-12-14 11:05:09')
+        chain = pd.DataFrame({'Date': fetched.normalize(), 'Expiry': pd.Timestamp('2026-12-29'), 'Symbol': 'NIFTY',
+                              'Option type': ['CE', 'PE'], 'Strike Price': 26000.0, 'Contracts': 10.0,
+                              'Open Int': [100.0, 120.0], 'Close': [150.0, 90.0],
+                              'Underlying Price': 25950.0, 'Lot Size': 65})
+        snapshot = {'chain': chain, 'session': fetched.normalize(), 'fetched': fetched, 'priced_at': fetched,
+                    'expiries': [pd.Timestamp('2026-12-29')], 'spot': 25950.0, 'lot sizes': {}}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(self.module, 'CHARTS_DIR', Path(directory)), \
+                patch.object(self.module.live_option_chain, 'snapshot', return_value=snapshot), \
+                patch.object(overlay, 'prepare_option_iv', side_effect=ValueError('pricing failed')), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(ValueError):
+                self.module.build_live_option_overlay(self.prices(), 'nifty', 'YangZhang')
+            saved = pd.read_parquet(Path(directory) / 'live_snapshots' / 'NIFTY_20261214_110509.parquet')
+        self.assertEqual(saved['Open Int'].tolist(), [100.0, 120.0])
+        self.assertTrue(saved['Fetched'].eq(fetched).all() and saved['Priced At'].eq(fetched).all())
+
     def test_live_snapshot_reaches_the_expiry_pages(self):
         as_of = pd.Timestamp('2026-09-02')
         stored, snapshot = [{'as_of': as_of, 'points': pd.DataFrame({

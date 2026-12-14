@@ -413,6 +413,9 @@ FIIDII_START_SLACK = datetime.timedelta(days=7)
 FIIDII_WINDOW_DAYS = 366  # Most days one call may span, both ends included
 # DalalOS adds each trading day at about 8:20 PM IST; before this, the day before is the newest.
 FIIDII_RELEASE_TIME = datetime.time(21, 0)
+# After a call that found no figures for the newest trading day (DalalOS posting late, or a closure
+# missing from the holiday list), the next call waits this long, so reruns cost no credits.
+FIIDII_RETRY_HOURS = 2
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 # Write order: the FII files mark what is stored, so they are written last (see _fii_dii_windows).
 FIIDII_SYMBOLS = ('DIIBUY', 'DIISELL', 'DIINET', 'FIIBUY', 'FIISELL', 'FIINET')
@@ -3191,14 +3194,6 @@ class NSEMarketDataDownloader:
             print(f"  Check of {', '.join(keys)} not recorded, so the next run checks again: "
                   f"{type(e).__name__}: {e}", flush=True)
 
-    def _macro_checked_within(self, key: str, hours: float) -> bool:
-        """Whether `key` was checked less than `hours` ago (never with --force)."""
-        checked = self._macro_checks().get(key)
-        if self.force_refresh or checked is None:
-            return False
-        since = datetime.datetime.now(IST) - checked
-        return datetime.timedelta(0) <= since < datetime.timedelta(hours=hours)
-
     def _macro_dates(self, symbol: str) -> Optional[pd.DataFrame]:
         """Date and Frequency of a stored Macro series: enough to judge freshness, at a
         fraction of _macro_read's cost. None when absent, unreadable or empty."""
@@ -3751,17 +3746,15 @@ class NSEMarketDataDownloader:
                 print(f"  {step.__name__} failed; stored data kept: {type(e).__name__}: {e}",
                       flush=True)
 
-    def _write_latest_rows(self, frame: pd.DataFrame) -> List[str]:
+    def _write_latest_rows(self, frame: pd.DataFrame):
         """Stores each symbol of a latest-day Macro frame, keeping each symbol's history.
 
         These sources cannot resend history, so a stored file that cannot be read is
-        left alone rather than replaced by the latest rows. Returns the symbols stored.
+        left alone rather than replaced by the latest rows.
         """
-        stored = []
         for symbol, rows in frame.groupby('Symbol', sort=False):
             try:
                 combined = self._macro_write(symbol, rows, self._macro_read_strict(symbol))
-                stored.append(symbol)
                 latest = rows.iloc[-1]
                 change = '' if any(combined.attrs['changes']) else ', unchanged'
                 print(f"  [{symbol}] {pd.Timestamp(latest['Date']):%Y-%m-%d}: "
@@ -3770,7 +3763,6 @@ class NSEMarketDataDownloader:
             except Exception as e:
                 print(f"  [{symbol}] Update failed; stored data retained: "
                       f"{type(e).__name__}: {e}", flush=True)
-        return stored
 
     def _dalalos_get(self, params: Dict[str, str], key: str) -> tuple:
         """One DalalOS FII/DII page: (response envelope, credits charged).
@@ -3973,9 +3965,10 @@ class NSEMarketDataDownloader:
         Every call costs a DalalOS credit (50 a month on the free plan), even one that finds no
         rows: the first run takes about 21, later runs one, or none while the newest trading day
         is stored. Weekends and the NSE capital-market holidays in the stored Pillar 6 calendar
-        are not trading days, so they never cost a call. Each window is stored as it arrives,
-        so a run stopped by the monthly limit or an error keeps what it got, and the next run
-        carries on from there.
+        are not trading days, so they never cost a call. When a call finds no figures for the
+        newest trading day yet, the next waits FIIDII_RETRY_HOURS (--force asks at once). Each
+        window is stored as it arrives, so a run stopped by the monthly limit or an error keeps
+        what it got, and the next run carries on from there.
         """
         print("\n--- Pillar 1: FII/DII Cash Market Activity (DalalOS, daily from April 2006) ---",
               flush=True)
@@ -3993,17 +3986,33 @@ class NSEMarketDataDownloader:
                       f"makes the next run download the whole history again (about 21 credits): "
                       f"{type(e).__name__}: {e}", flush=True)
                 return
-        windows = self._fii_dii_windows(stored, datetime.datetime.now(IST), self._stored_cm_holidays())
+        now, holidays = datetime.datetime.now(IST), self._stored_cm_holidays()
+        windows = self._fii_dii_windows(stored, now, holidays)
         if not windows:
             print(f"  Up to date through {stored['FIINET']['Date'].max()}: no DalalOS call made "
                   f"(0 credits). The next trading day's figures are fetched from "
                   f"{FIIDII_RELEASE_TIME:%H:%M} IST that day; weekends and stored NSE holidays "
                   f"are skipped.", flush=True)
             return
+        # A window ending today asks for the newest trading day. Unless a file is being rebuilt,
+        # a call made after that day's release that left windows due found none of its figures.
+        due = self._fii_dii_due_day(now, holidays)
+        asked = None if self.force_refresh else self._macro_checks().get('FIIDII')
+        refreshing = windows[0][1] == now.date() and all(
+            frame is not None and frame['Source'].str.startswith('DalalOS').any()
+            for frame in stored.values())
+        if (refreshing and asked is not None
+                and asked >= datetime.datetime.combine(due, FIIDII_RELEASE_TIME, tzinfo=IST)
+                and now - asked < datetime.timedelta(hours=FIIDII_RETRY_HOURS)):
+            retry = asked + datetime.timedelta(hours=FIIDII_RETRY_HOURS)
+            print(f"  DalalOS had no figures for {due} when asked at {asked:%Y-%m-%d %H:%M} IST: "
+                  f"no call before {retry:%H:%M} IST (0 credits; --force asks now).", flush=True)
+            return
         credits = 0
         try:
             for start, end in windows:
                 results, charged = self.download_fii_dii_window(start, end, key)
+                self._record_macro_check('FIIDII')
                 credits += charged
                 days = len({str(row.get('trade_date')) for row in results if isinstance(row, dict)})
                 print(f"  {start} to {end}: {days:,} days, "
@@ -4064,7 +4073,8 @@ class NSEMarketDataDownloader:
         BIS publishes weeks late, so a day RBI stamps (Source RBI) is replaced once BIS
         covers it. The BIS refresh restarts from BIS's own latest row, never from an RBI
         stamp, so the days between the two are still filled. BIS is asked only while its
-        rows are stale (see _macro_is_fresh); RBI's page once per MACRO_RECHECK_HOURS['Daily'].
+        rows are stale (see _macro_is_fresh); RBI's page on every run, as a rate announced
+        later that day must replace an earlier stamp.
         """
         if not BIS_SERIES:
             return
@@ -4105,12 +4115,8 @@ class NSEMarketDataDownloader:
                 continue
             try:
                 today = datetime.date.today()
-                stamped = existing is not None and existing['Date'].eq(today).any()
-                if stamped and existing.loc[existing['Date'].eq(today), 'Source'].eq('BIS').all():
-                    continue
-                if stamped and self._macro_checked_within(f"{symbol}:RBI", MACRO_RECHECK_HOURS['Daily']):
-                    print(f"  [{symbol}] RBI home page checked within {MACRO_RECHECK_HOURS['Daily']} hours; "
-                          f"today's rate kept.", flush=True)
+                if existing is not None and existing['Date'].eq(today).any() \
+                        and existing.loc[existing['Date'].eq(today), 'Source'].eq('BIS').all():
                     continue
                 rate = self.download_rbi_rate(definition['rbi_label'])
                 stamp = pd.DataFrame([{
@@ -4121,7 +4127,6 @@ class NSEMarketDataDownloader:
                                    f"replaced by the BIS value once BIS publishes the day.",
                 }])
                 combined = self._macro_write(symbol, stamp, existing)
-                self._record_macro_check(f"{symbol}:RBI")
                 change = '' if any(combined.attrs['changes']) else ', unchanged'
                 print(f"  [{symbol}] RBI home page {today}: {rate:.2f}%{change} -> {len(combined):,} total.",
                       flush=True)
@@ -4198,19 +4203,18 @@ class NSEMarketDataDownloader:
         raise DownloadFailedError(f"CCIL table has no {CCIL_10Y_BUCKET} central government security")
 
     def update_ccil_10y(self):
-        """Pillar 2: stores the latest CCIL 10-year benchmark yield, when stale."""
+        """Pillar 2: stores the latest CCIL 10-year benchmark yield.
+
+        Read on every run: CCIL shows only its latest day, so a day not stored before CCIL
+        moves on to the next is lost for good.
+        """
         print("\n--- Pillar 2: India 10-Year G-Sec Yield (CCIL, latest day) ---", flush=True)
-        if self._macro_fresh('IN10Y', self._macro_dates('IN10Y'), 'Daily'):
-            self._print_fresh(['IN10Y'])
-            return
         try:
             frame = self.download_ccil_10y()
         except Exception as e:
             print(f"  [IN10Y] Not updated; stored data retained: {type(e).__name__}: {e}", flush=True)
             return
-        stored = self._write_latest_rows(frame)
-        if stored:
-            self._record_macro_check(*stored)
+        self._write_latest_rows(frame)
 
     def download_gift_nifty_quote(self) -> Optional[pd.DataFrame]:
         """The GIFT Nifty quote in NSE's market-status feed (Pillar 3)."""
@@ -4939,7 +4943,8 @@ def main():
     group.add_argument('--india-schiller-only', action='store_true',
                        help='Refresh Indian CPI and valuations from stored NSE NIFTY history.')
     parser.add_argument('--force', action='store_true',
-                        help='Download every macro series, even those still fresh.')
+                        help='Download every macro series, even those still fresh, and ask DalalOS '
+                             'again without waiting.')
     args = parser.parse_args()
     macro_only = args.japan_only or args.schiller_only or args.india_schiller_only
     try:

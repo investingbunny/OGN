@@ -386,6 +386,10 @@ snapshot end in `-live_data.pdf`.
 - **Snapshot:** the next three monthly expiries (`OPTION_MONTHLY_EXPIRIES`), one expiry list plus one
   chain request each, paced to 50 requests/minute (`REQUESTS_PER_MINUTE`). 5paisa quotes `Volume`/`OI`
   in units, so each expiry's lot size is their greatest common divisor and contracts = units / lot.
+- **Saved:** every snapshot is kept, before pricing, as
+  `charts\live_snapshots\<TICKER>_<YYYYMMDD_HHMMSS>.parquet` (fetch time, IST): the chain rows (expiry,
+  strike, type, contracts, OI, LTP as `Close`, underlying, lot size) plus `Fetched` and `Priced At`.
+  Nothing reads them yet; they build an intraday history for later study. A failed save only warns.
 - **Pricing:** last-traded prices (`LTP`), Black-76 on put-call-parity forwards checked against 5paisa's
   underlying LTP (else the latest stored close), tenor ACT/365 from the snapshot to 15:30 IST on
   expiry day. Outside 09:15-15:30 IST on weekdays, prices count as the last weekday close.
@@ -546,9 +550,13 @@ is downloaded when it has no stored rows or record, when its last check is 7 day
 `MACRO_RECHECK_HOURS` holds the intervals. From three periods (and 30 days) past its due date, a series
 such as the discontinued `INCPI` or `INPOLRATE` gets only the weekly revision check. FRED's daily and
 weekly series carry no `Frequency`, so their date spacing decides. The three Shiller workbook series
-share one download, FBIL series one per product. The CCIL yield follows the daily rule and RBI's home
-page is read at most every 6 hours. The GIFT Nifty quote, NSE holidays, the event table, FII/DII (own
-rules, Pillar 1), ratios, breadth and NIFTY valuations (computed from stored data) run every time.
+share one download, FBIL series one per product. Latest-day sources are read on every run, because a
+day they have moved past cannot be downloaded later: the CCIL yield, RBI's home-page rate (a rate
+announced later in the day replaces the earlier stamp) and the GIFT Nifty quote. NSE holidays, the
+event table, ratios, breadth and NIFTY valuations (computed from stored data) also run every time.
+FII/DII ([Pillar 1](#pillar-1-participant-positioning--institutional-flows)) and the per-day NSE
+reports, such as GIFT Nifty's full-day file published at 2:45 AM IST
+([Pillar 3](#pillar-3-global-equity--overnight-spillover)), follow their own publication rules.
 
 ### Core Series
 
@@ -736,7 +744,9 @@ skipped with a message. The flows are for your own analysis; DalalOS does not al
   day's figures are fetched from 21:00 IST that day. Weekends and the NSE capital-market holidays in
   `Calendar\Processed\NSE_HOLIDAYS.parquet` ([Pillar 6](#pillar-6-calendar-events--breadth)) are not
   trading days, so they never cost a call. A call can still find nothing new if DalalOS posts after
-  21:00, or NSE closes on a day missing from that list.
+  21:00, or NSE closes on a day missing from that list; the next call then waits
+  `FIIDII_RETRY_HOURS` (2 hours), so reruns in between cost nothing (`no call before ... (0 credits)`).
+  `--force` asks again at once.
 - **Interrupted runs:** if the month's credits run out (HTTP 402) or a call fails, what was fetched is
   kept and the next run carries on without gaps. Each later call also re-reads the previous 10 days,
   which picks up revisions.

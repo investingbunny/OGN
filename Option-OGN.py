@@ -190,6 +190,8 @@ RiskFreeRate = 0.065  # ~6.5% annualised (adjust as needed)
 
 # Default PDF folder, a fixed location independent of the scripts' folder and the working directory.
 CHARTS_DIR = Path(r"C:\OGN-OneDrive\OneDrive\Github projects\OGN") / "charts"
+# Every --live snapshot is kept in this folder under CHARTS_DIR, one parquet each, for later study.
+LIVE_SNAPSHOTS_FOLDER = 'live_snapshots'
 
 # ── Report composition ────────────────────────────────────────────────────
 # Comment out any line to drop that section from the generated report.
@@ -4075,6 +4077,23 @@ def build_volatility_option_overlay(price_data, ticker, estimator,
             'quantiles': list(VOLATILITY_QUANTILES)}
 
 
+def save_live_snapshot(snapshot, ticker):
+    """Keeps a --live snapshot's chain as CHARTS_DIR/LIVE_SNAPSHOTS_FOLDER/<TICKER>_<fetched>.parquet.
+
+    Rows gain the fetch time and the moment their prices belong to (Fetched, Priced At; IST).
+    Nothing reads these files yet. A failed save prints a warning and never stops the report.
+    """
+    try:
+        folder = CHARTS_DIR / LIVE_SNAPSHOTS_FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        path = timestamped_path(folder / f'{ticker.upper()}.parquet', moment=snapshot['fetched'])
+        snapshot['chain'].assign(Fetched=snapshot['fetched'], **{'Priced At': snapshot['priced_at']}).to_parquet(
+            path, index=False)
+        print(f"  [live] Snapshot saved: {path}")
+    except Exception as error:
+        print(f"  [live] Snapshot not saved: {type(error).__name__}: {error}")
+
+
 def build_live_option_overlay(price_data, ticker, estimator,
                               min_contracts=option_overlay.OPTION_MIN_CONTRACTS,
                               outlier_count=option_overlay.OPTION_OUTLIER_COUNT, rate=RiskFreeRate):
@@ -4082,12 +4101,13 @@ def build_live_option_overlay(price_data, ticker, estimator,
 
     Priced like the stored overlay (Black-76 on put-call-parity forwards), from last-traded prices
     with tenor running from the snapshot to 15:30 IST on expiry day. Raises LiveSnapshotError when
-    no snapshot can be taken.
+    no snapshot can be taken. Each snapshot is saved first (save_live_snapshot).
     """
     history = _option_history(price_data, estimator, tag='live')
     if history is None:
         return None
     snapshot = live_option_chain.snapshot(ticker, spot=float(history['Close'].iloc[-1]))
+    save_live_snapshot(snapshot, ticker)
     chain, diagnostics = option_overlay.prepare_option_iv(
         snapshot['chain'], ticker, [snapshot['session']], rate=rate,
         min_contracts=min_contracts, priced_at=snapshot['priced_at'])
