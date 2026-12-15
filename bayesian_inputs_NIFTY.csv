@@ -26,7 +26,7 @@ N,us10y,both,macro,US10Y,Value,diff:1,250,4,5,FRED posts it after NSE's open on 
 N,us_hy_spread,both,macro,USHYOAS,Value,diff:1,250,4,5,Credit stress (FRED posts it the next US business day)
 N,breadth,both,macro,NSEADR,Value,log,250,0,6,Advance/decline ratio
 N,bank_vs_nifty,both,macro,BANKNIFTY_NIFTY,Value,logret:1,250,0,6,Bank vs NIFTY relative move
-N,expiry_day,day,expiry,,,expiry_day,0,0,6,Session is an expiry day
+Y,expiry_day,day,expiry,,,expiry_day,0,0,6,Session is an expiry day
 N,days_to_expiry,day,expiry,,,dte,0,0,6,Sessions to the next expiry
 N,fomc_overnight,day,events,FOMC,,overnight,0,0,6,FOMC statement since the last session
 N,us_cpi_overnight,day,events,US_CPI,,overnight,0,0,6,US CPI release since the last session

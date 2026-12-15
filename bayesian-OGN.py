@@ -13,7 +13,8 @@ Each ticker has separate models (the guardrails' two problems, next day and week
   A    the next session closes above the previous close;
   B    the next session closes above its open;
   W_h  the weekly block (to the next weekly expiry, else Friday) closes above the last
-       close, with h sessions left. Each W_h trains on one row per week.
+       close, with h = 2..6 sessions left. Each W_h trains on one row per week. With one
+       session left the block-end close is the next close, A's question, so A answers it.
 Each model has a direction cloud (Bayesian logistic regression: the up-probability and
 its 90% credible interval), a move cloud (Student-t regression: the 90% range of the
 % move) and a base rate (benchmark only).
@@ -73,7 +74,7 @@ VOL_WARMUP = 20                 # Daily returns needed before that volatility is
 Z_CLIP = 4.0                    # Input z-scores are clipped to +-Z_CLIP
 Z_MIN_ROWS = 20                 # A z-score starts with this many rows and expands to its ZWindow
 DEFAULT_Z_WINDOW = 250
-MAX_WEEK_SESSIONS = 6           # Weekly models W_1..W_6, by sessions left in the block
+MAX_WEEK_SESSIONS = 6           # Weekly models W_2..W_6, by sessions left in the block (1 left: model A)
 VIX_SHOCK_Z = 4.0               # India VIX one-day log jump, in trailing sds, that forces a retrain
 VIX_SHOCK_WINDOW = 250
 INTERVENTION_KEEP = 0.75    # now 0.5         # Weight kept by rows from before a structural break or VIX shock
@@ -113,7 +114,7 @@ REPLACE_ATTEMPTS = 5            # Retries when OneDrive or a scanner briefly hol
 SCRIPT_DIR = Path(__file__).resolve().parent
 SHARED_INPUTS = SCRIPT_DIR / 'bayesian_inputs.csv'
 DAY_MODELS = ('A', 'B')
-WEEK_MODELS = tuple(f'W{h}' for h in range(1, MAX_WEEK_SESSIONS + 1))
+WEEK_MODELS = tuple(f'W{h}' for h in range(2, MAX_WEEK_SESSIONS + 1))
 MODEL_IDS = DAY_MODELS + WEEK_MODELS
 LONG_BLOCK = 'W+'               # Rows of blocks longer than MAX_WEEK_SESSIONS: scored, never trained
 MODEL_TITLES = {'A': 'Next day A: close above the previous close',
@@ -1118,9 +1119,8 @@ def build_rows(prices: Prices, vol: np.ndarray, ends: np.ndarray, left: np.ndarr
             collected['A'].append((t, t, outcome[t], 1.0))
         if np.isfinite(open_move[t]) and prices.open[t] > 0:
             collected['B'].append((t, t, open_move[t], 1.0))
-        e = end_index[t]
-        if e < n and prices.dates[e] == ends[t] and finite[t:e + 1].all():
-            h = int(left[t])
+        e, h = end_index[t], int(left[t])
+        if h > 1 and e < n and prices.dates[e] == ends[t] and finite[t:e + 1].all():   # h = 1: A's row
             model = f'W{h}' if h <= MAX_WEEK_SESSIONS else LONG_BLOCK
             collected[model].append((t, e, float(np.sum(outcome[t:e + 1])), math.sqrt(h)))
     rows = {}
@@ -1660,7 +1660,7 @@ class Engine:
         out = {model: self._predict(model, data.x['day'][t], data.m['day'][t], data.vol[t], light)
                for model in DAY_MODELS}
         left = int(data.left[t])
-        if left >= 1:
+        if left >= 2:                         # With one session left the block-end close is A's next close
             model = f'W{min(left, MAX_WEEK_SESSIONS)}'
             item = self._predict(model, data.x['week'][t], data.m['week'][t],
                                  data.vol[t] * math.sqrt(left), light)
@@ -1792,7 +1792,7 @@ FINGERPRINT_SETTINGS = (
     'PROPOSAL_SCALE', 'MOVE_STEPS', 'PRIOR_SD', 'RETURN_T_DF', 'RETURN_PRIOR_SD',
     'LOG_SIGMA_PRIOR_SD', 'EWMA_LAMBDA', 'VOL_WARMUP', 'Z_CLIP', 'Z_MIN_ROWS', 'MAX_WEEK_SESSIONS',
     'VIX_SHOCK_Z', 'VIX_SHOCK_WINDOW', 'INTERVENTION_KEEP', 'STORE_GAP_DAYS',
-    'WEEKLY_EXPIRY_GAP_DAYS', 'DTE_CAP', 'STRUCTURAL_BREAKS', 'FEATURE_VERSION')
+    'WEEKLY_EXPIRY_GAP_DAYS', 'DTE_CAP', 'STRUCTURAL_BREAKS', 'FEATURE_VERSION', 'MODEL_IDS')
 
 
 def fingerprint(bundle: Bundle) -> str:
@@ -1976,14 +1976,18 @@ def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[s
     """Everything the forecast card shows, as plain data: print_card prints it, Option-OGN.py draws it.
 
     `history` recent closes, split-adjusted to the last close, come along for Option-OGN.py's chart.
+    With one session left in the weekly block, the block-end close is the next close: the Weekly
+    entry repeats A's forecast and says so (same_as 'A').
     """
     t = bundle.n_hist
     last_day, last_close = bundle.prices.dates[-1], float(bundle.prices.close[-1])
     today = np.datetime64(datetime.date.today() if today is None else today, 'D')
     expected = np.busday_offset(today, -1, roll='forward', holidays=bundle.calendar.holidays)
+    if 'W' not in forecast and int(bundle.left[t]) == 1:
+        forecast = {**forecast, 'W': {**forecast['A'], 'h': 1}}
     week_model = forecast.get('W', {}).get('model')
     evidence = {'day': engine.evidence('A', t - 1)}
-    if week_model:
+    if week_model in WEEK_MODELS:
         evidence['week'] = engine.evidence(week_model, t - 1)
     positions = {group: {j: i for i, j in enumerate(bundle.enabled(group))} for group in ('day', 'week')}
     inputs = []
@@ -2003,12 +2007,13 @@ def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[s
         item = forecast.get(key)
         if not item:
             continue
+        same_as = 'A' if key == 'W' and item['model'] == 'A' else None
         if key == 'W':
             end = bundle.ends[t]
             known = bundle.expiries is not None and np.isin(end, as_days(bundle.expiries['Expiry']))
-            title = (f"Weekly: close on {day_text(end)} ({'expiry' if known else 'week end'}, "
-                     f"{item['h']} session{'s' if item['h'] != 1 else ''} left, {item['model']}) "
-                     f"above the last close ({last_close:,.2f})")
+            label = f"{'expiry' if known else 'week end'}, {item['h']} session{'s' if item['h'] != 1 else ''} left"
+            title = (f"Weekly: close on {day_text(end)} ({label}{'' if same_as else ', ' + item['model']}) "
+                     f"above the last close ({last_close:,.2f}){': same as A' if same_as else ''}")
         else:
             end, known = bundle.sessions[t], False
             title = f"{MODEL_TITLES['A']} ({last_close:,.2f})" if key == 'A' else MODEL_TITLES['B']
@@ -2028,12 +2033,12 @@ def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[s
                 break
             if item['mask'][i]:
                 drivers.append(int(i))
-        models.append({'key': key, 'model': item['model'], 'title': title, 'end': day_text(end),
-                       'expiry': bool(known), 'h': item.get('h'), 'p': float(item['p']),
+        models.append({'key': key, 'model': item['model'], 'same_as': same_as, 'title': title,
+                       'end': day_text(end), 'expiry': bool(known), 'h': item.get('h'), 'p': float(item['p']),
                        'low': float(item['low']), 'high': float(item['high']), 'tag': item['tag'],
                        'tag_reason': tag_reason(item['low'], item['high']), 'move': move, 'points': points,
                        'base': float(item['base']), 'remembered': float(item['remembered']),
-                       'unit': 'weeks' if key == 'W' else 'sessions', 'ess': float(item['ess']),
+                       'unit': 'sessions' if item['model'] in DAY_MODELS else 'weeks', 'ess': float(item['ess']),
                        'last_retrain': last_retrain(engine, item['model']), 'pushes': pushes,
                        'drivers': drivers})
         models[-1]['driver_texts'] = [driver_text(models[-1], i) for i in drivers]
@@ -2099,7 +2104,10 @@ def print_card(summary: dict):
 
 
 def log_forecast(bundle: Bundle, forecast: dict, fp: str, provisional: Dict[str, str]):
-    """forecasts.csv: one row per ticker, model and session; a rerun replaces its rows."""
+    """forecasts.csv: one row per ticker, model and session; a rerun replaces its rows.
+
+    With one session left in the weekly block there is no weekly row: A's row answers that question.
+    """
     path = bayes_dir('forecasts.csv')
     session = day_text(bundle.sessions[bundle.n_hist])
     created = datetime.datetime.now().isoformat(timespec='seconds')
@@ -2762,7 +2770,7 @@ def run_backtest(ticker: str, start, end, holdout: bool = False, workers=None, p
     weekly = frame[frame['group'] == 'W']
     summary = {'A': scores(frame[frame['group'] == 'A']), 'B': scores(frame[frame['group'] == 'B']),
                'W': scores(weekly[weekly['block_start']])}
-    per_h = {h: scores(weekly[weekly['h'] == h]) for h in range(1, MAX_WEEK_SESSIONS + 1)
+    per_h = {h: scores(weekly[weekly['h'] == h]) for h in range(2, MAX_WEEK_SESSIONS + 1)
              if (weekly['h'] == h).any()}
     trading = trading_results(bundle, frame)
     table = inputs_table(bundle, records, outcomes, t_start, lo, hi, workers)

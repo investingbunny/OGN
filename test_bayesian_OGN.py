@@ -291,10 +291,11 @@ class LookAheadTests(StoreTestCase):
         with store_root(self.root / 'b'):
             result, _ = quiet(bayes.train_and_forecast, 'NIFTY')
         self.assertEqual(result['bundle'].sessions[-1], bundle.sessions[c + 1])
-        for key in ('A', 'B', 'W'):
+        self.assertEqual(sorted(result['forecast']), sorted(records[c + 1]))
+        for key in records[c + 1]:
             for name in FIELDS:
                 self.assertAlmostEqual(result['forecast'][key][name], records[c + 1][key][name], places=10)
-        self.assertEqual(result['forecast']['W']['h'], records[c + 1]['W']['h'])
+            self.assertEqual(result['forecast'][key].get('h'), records[c + 1][key].get('h'))
 
 
 class ReleaseLagTests(unittest.TestCase):
@@ -586,6 +587,20 @@ class WeeklyBlockTests(StoreTestCase):
             self.assertTrue(np.all(bundle.sessions[res] == ends[dec]), model)
             self.assertTrue(np.all(res >= dec), model)
 
+    def test_the_last_session_of_a_block_is_left_to_a(self):
+        # With one session left the block-end close is the next close: A's question, so no weekly model.
+        build_store(self.data_root, n=480)
+        bundle, records = self.records(self.root, 440, 460)
+        left = bundle.left
+        self.assertEqual({bool(left[t] == 1) for t in records}, {True, False})
+        for t, record in records.items():
+            if left[t] == 1:
+                self.assertNotIn('W', record)
+            else:
+                self.assertEqual(record['W']['model'], f'W{min(left[t], bayes.MAX_WEEK_SESSIONS)}')
+        weekly = np.concatenate([rows.dec for model, rows in bundle.rows.items() if model not in bayes.DAY_MODELS])
+        self.assertTrue(np.all(left[weekly] >= 2))
+
 
 class BacktestTests(StoreTestCase):
     def test_a_backtest_never_touches_the_saved_state(self):
@@ -714,9 +729,14 @@ class ForecastSummaryTests(StoreTestCase):
                          (None, 0))
         self.assertTrue(card.endswith('\n'.join(bayes.card_lines(printed_run['summary'])) + '\n'))
         self.assertEqual(summary['models'], printed_run['summary']['models'])
-        self.assertEqual(list(logged['model']), [model['model'] for model in summary['models']])
+        # The forecast session is a weekly expiry: the Weekly entry repeats A and logs no row of its own.
+        weekly = summary['models'][-1]
+        self.assertEqual((weekly['key'], weekly['model'], weekly['same_as'], weekly['h']), ('W', 'A', 'A', 1))
+        self.assertTrue(weekly['title'].endswith(': same as A'))
+        self.assertNotIn('W', forecast)
+        self.assertEqual(list(logged['model']), [model['model'] for model in summary['models'] if not model['same_as']])
         for model in summary['models']:
-            item = forecast[model['key']]
+            item = forecast[model['same_as'] or model['key']]
             self.assertEqual((model['p'], model['low'], model['high'], model['tag']),
                              (item['p'], item['low'], item['high'], item['tag']))
             self.assertAlmostEqual(model['move'][1], math.expm1(item['move_high']))
@@ -806,7 +826,9 @@ class TuningTests(StoreTestCase):
         for t in range(lo, hi + 1):
             for key in ('A', 'B'):
                 np.testing.assert_array_equal([both[t][key][f] for f in FIELDS], [fewer_week[t][key][f] for f in FIELDS])
-            np.testing.assert_array_equal([both[t]['W'][f] for f in FIELDS], [fewer_day[t]['W'][f] for f in FIELDS])
+            self.assertEqual('W' in both[t], 'W' in fewer_day[t])
+            if 'W' in both[t]:
+                np.testing.assert_array_equal([both[t]['W'][f] for f in FIELDS], [fewer_day[t]['W'][f] for f in FIELDS])
         self.assertTrue(any(both[t]['A']['p'] != fewer_day[t]['A']['p'] for t in range(lo, hi + 1)))
 
     def test_a_derived_bundle_matches_a_rebuilt_one(self):

@@ -905,7 +905,8 @@ class Tuner:
         self.say()
         for group in ('day', 'week'):
             names = ', '.join(self.name(j) for j in self.config.inputs(group)) or '(none: base rate only)'
-            self.say(f"Inputs, {group} models ({'A, B' if group == 'day' else 'W1-W6'}): {names}")
+            weekly = f"{self.b.WEEK_MODELS[0]}-{self.b.WEEK_MODELS[-1]}"
+            self.say(f"Inputs, {group} models ({'A, B' if group == 'day' else weekly}): {names}")
             for kind, items in (('dropped', self.removed[group]), ('added', self.added[group])):
                 if items:
                     self.say(f"  {kind}: {', '.join(self.name(j) for j in sorted(items))}")

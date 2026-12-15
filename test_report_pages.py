@@ -864,6 +864,8 @@ class BayesianPageTests(unittest.TestCase):
         with self.fixtures.store_root(self.root):
             summaries = [self.fixtures.quiet(self.fixtures.bayes.train_and_forecast, ticker, card=False)[0]['summary']
                          for ticker in ('NIFTY', 'STOCK')]
+        # NIFTY's forecast session is its weekly expiry, so Weekly repeats A; STOCK's week ends a day later.
+        self.assertEqual([summary['models'][-1]['same_as'] for summary in summaries], ['A', None])
         for summary in summaries:
             with self.subTest(symbol=summary['symbol']):
                 document = Mock()
@@ -897,6 +899,13 @@ class BayesianPageTests(unittest.TestCase):
                 for model in summary['models']:
                     self.assertIn(f"{model['p']:.1%}", body)
                     self.assertIn(model['tag_reason'], body)
+                repeat = summary['models'][-1]['same_as'] == 'A'
+                chart, = [axes for axes in figure.axes if axes.get_legend() is not None]
+                ranges = [text.get_text().split(':')[0] for text in chart.get_legend().get_texts()
+                          if text.get_text().endswith('90% range')]
+                self.assertEqual(ranges, ['A = Weekly'] if repeat else ['A', 'Weekly'])
+                used = {text.get_text() for axes in figure.axes for text in axes.texts}
+                self.assertEqual('none today' in used, repeat)
                 self.assertFalse(self.module.plt.get_fignums())
 
 

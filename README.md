@@ -877,7 +877,8 @@ change, so rerun both commands in the morning. Each forecast is also logged in `
 
 Use the line that matches the trade: **B** for a trade from the 9:15 open to the close (A's edge partly
 comes from the opening gap, which can't be traded); **Weekly** for a position held to the expiry close;
-**A** as context. The 90% move range is the likely size of the move, e.g. for stops and targets.
+**A** as context. On the expiry day itself the expiry close is the next close, so Weekly repeats A.
+The 90% move range is the likely size of the move, e.g. for stops and targets.
 
 ### Forecast page in the Option-OGN report
 
@@ -888,12 +889,16 @@ comes from the opening gap, which can't be traded); **Weekly** for a position he
 - **One column per question** (A, B, Weekly): the up-probability, coloured by its tag, and why the tag;
   a 0–100% scale with the red (<48%) and green (>52%) zones, the 90% credible interval as a band,
   ◆ the estimate and ▲ the base rate; the 90% move range on a scale shared by the three columns; the
-  base rate, memory, particle ESS, last retrain and top drivers.
+  base rate, memory, particle ESS, last retrain and top drivers. With one session left in the weekly
+  block (the expiry day itself), the block-end close is the next close: the Weekly column repeats A's
+  forecast and its title ends `same as A`.
 - **Where the close may land:** recent closes with fans to the 90% price ranges of the next close (A) and
   of the block-end close (Weekly). The two forecast columns are spaced apart, not to scale in sessions.
+  On the expiry day one column, `A = Weekly`, stands for both.
 - **Inputs:** each input's value now (σ, yes/no for flags, or why it is absent), which models use it,
   its evidence, and bars of its push on each up-probability in points: green up, red down, outlined
-  for the card's top drivers. Provisional values are orange with `*`.
+  for the card's top drivers. Provisional values are orange with `*`. On the expiry day the daily
+  inputs drive Weekly too, and weekly-only inputs read `none today`.
 
 The page needs an NSE index or stock and a report window ending on the latest stored day. Other series
 (e.g. `WTI`), earlier windows (`350d-25d`, `Jan2026`) and the all-FnO report skip it with a console
@@ -977,13 +982,14 @@ python bayesian-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the lat
 |---|---|---|
 | A | next close > previous close | every session |
 | B | next close > next open (excludes the opening gap, which inputs like GIFT Nifty partly reveal) | every session |
-| W1-W6 | block-end close > last close; h = sessions left in the block, both ends included | one row per week: the session with exactly h sessions left |
+| W2-W6 | block-end close > last close; h = sessions left in the block, both ends included | one row per week: the session with exactly h sessions left |
 
 - **Weekly blocks** end on the ticker's weekly option expiry (from expiries listed before the block
   starts), elsewhere on the week's last session up to Friday (stocks, NIFTY before February 2019).
   Blocks never share a session, so no two weekly training rows share price action (no overlapping
-  5-day windows). Any day can still be forecast with its W_h. A block of more than 6 sessions is
-  scored with W6 but trains nothing.
+  5-day windows). Any day but a block's last can be forecast with its W_h. A block of more than 6
+  sessions is scored with W6 but trains nothing. On a block's last session the block-end close is the
+  next close, A's question: A answers it, so there is no W1 to give a second, conflicting answer.
 - **Clouds:** each model has a direction posterior (Bayesian logistic regression) and a move
   posterior (Student-t regression on volatility-scaled moves), each 2,000 weighted particles
   (Sequential Monte Carlo), plus a base rate as benchmark.
@@ -996,7 +1002,8 @@ python bayesian-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the lat
 - **Saved state** sits in `MarketData_Parquet\Bayesian\Models\<TICKER>.npz`. Each run rechecks the
   prices and inputs behind it. A changed inputs file or setting, or revised or backfilled data,
   recomputes from the last scheduled retrain and prints why. Forecasts are logged in
-  `Bayesian\forecasts.csv`; a rerun for the same session replaces its rows.
+  `Bayesian\forecasts.csv`; a rerun for the same session replaces its rows. On a block's last session
+  there is no weekly row: A's row answers that question.
 - **Card:** each input's value (or why it is absent) and its evidence in the window, then for A, B and
   the week: the probability, its 90% interval, a tag, the move range and the top drivers. GREEN: the
   interval is above 52%; RED: below 48%; GRAY: otherwise, or wider than 25 points.
@@ -1015,7 +1022,7 @@ backtest; `#` lines are ignored. All problems are reported together, and the run
 |---|---|
 | `Enabled` | `Y` or `N` |
 | `Name` | Label in the card and reports; defaults to symbol plus transform |
-| `Horizon` | `day` (A, B), `week` (W1-W6) or `both` (default) |
+| `Horizon` | `day` (A, B), `week` (W2-W6) or `both` (default) |
 | `Source` | `target` (the ticker itself), `macro`, `index`, `equity`, `participant_oi`, `gift`, `options`, `expiry`, `events`; default: the folder holding `Symbol` |
 | `Symbol` | File symbol; `A\|B` for a pair, e.g. `FIIBUY\|FIISELL`; events: `FOMC`, `US_CPI`, `RBI_MPC`, `RBI_POLICY`; gift: `GIFTNIFTY` |
 | `Column` | `Value` (macro) or `Close` (index, equity, gift and target use `Close` only); `A\|B` for two columns of one symbol, or one per symbol |
@@ -1044,7 +1051,8 @@ is never read or written. Ranges reaching into the latest 6 months are refused u
 those months stay unseen while you choose inputs.
 
 - **Scores:** Brier score, log loss and skill against the base rate and 50%, reliability, tag hit
-  rates, move-range coverage and width. The weekly group uses one block-start prediction per week.
+  rates, move-range coverage and width. The weekly group uses one block-start prediction per week;
+  a block's last session has no weekly prediction (A scores it).
 - **Trading:** GREEN long, RED short, from the open after the decision, 3 bps a side. Compared with
   always long from the open and with buy and hold.
 - **Inputs table:** each enabled input is dropped and each disabled one added, then the range is rerun.

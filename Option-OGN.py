@@ -1522,7 +1522,7 @@ def _bayes_move_bar(axes, model, limit):
                   ha='center', va='center', fontsize=13, color='#6b7075')
     else:
         low, high = (100 * value for value in model['move'])
-        colour = BAYES_MODEL_COLOURS[model['key']]
+        colour = BAYES_MODEL_COLOURS[model.get('same_as') or model['key']]
         axes.barh(0.5, high - low, left=low, height=0.55, color=colour, alpha=0.35, edgecolor=colour,
                   linewidth=2, zorder=2)
     axes.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f'{value:+g}%' if value else '0%'))
@@ -1562,7 +1562,8 @@ def _bayes_card(figure, left, model, summary, limit):
 
 def _bayes_price_chart(axes, summary):
     """Recent closes, then fans from the last close to the 90% ranges of the next close (A) and of the
-    weekly block-end close; the two forecast columns are spaced apart, not to scale in sessions."""
+    weekly block-end close; the two forecast columns are spaced apart, not to scale in sessions. When the
+    block ends at the next close, Weekly repeats A's forecast and one column stands for both."""
     history = summary['history']
     closes = np.asarray(history['close'][-BAYES_PRICE_SESSIONS:], dtype=float)
     dates = pd.to_datetime(history['dates'][-BAYES_PRICE_SESSIONS:])
@@ -1573,22 +1574,31 @@ def _bayes_price_chart(axes, summary):
                  label=f'Last close {_price_text(last)}')
     span, ticks = [closes.min(), closes.max(), last], {}
     ranged = [model for model in summary['models'] if model['points'] is not None]
+    repeat = next((model for model in ranged if model.get('same_as')), None)
     for model in sorted(ranged, key=lambda model: model['key'] != 'W'):   # Weekly's wider fan underneath
+        if model is repeat:
+            continue
         low, high = (last + move for move in model['points'])
         span += [low, high]
         weekly = model['key'] == 'W'
         spot = n - 1 + BAYES_FUTURE_STEP * (2 if weekly else 1)
         colour = BAYES_MODEL_COLOURS[model['key']]
         when = _bayes_day(model['end'], '%d %b')
-        ticks[spot] = f"{when}\n{('expiry' if model['expiry'] else 'week end') if weekly else 'next close'}"
+        if weekly:
+            tick, name = ('expiry' if model['expiry'] else 'week end'), 'Weekly'
+        elif repeat:
+            tick, name = f"next close = {'expiry' if repeat['expiry'] else 'week end'}", 'A = Weekly'
+        else:
+            tick, name = 'next close', 'A'
+        ticks[spot] = f"{when}\n{tick}"
         axes.fill([n - 1, spot, spot], [last, high, low], color=colour, alpha=0.12, linewidth=0, zorder=1)
         axes.vlines(spot, low, high, color=colour, linewidth=12, alpha=0.5, zorder=2,
-                    label=f"{'Weekly' if weekly else 'A'}: {when} close, 90% range")
+                    label=f"{name}: {when} close, 90% range")
         axes.hlines([low, high], spot - 0.45, spot + 0.45, color=colour, linewidth=2.5, zorder=3)
         for value in (low, high):
             axes.annotate(_price_text(value), (spot, value), xytext=(11, 0), textcoords='offset points',
                           ha='left', va='center', fontsize=12.5, fontweight='bold', color=colour)
-    right = n - 1 + 2 * BAYES_FUTURE_STEP + 6.5
+    right = n - 1 + (1 if repeat else 2) * BAYES_FUTURE_STEP + 6.5
     axes.axvspan(n - 0.5, right, color='#eef2f8', zorder=0)
     spread = (max(span) - min(span)) or last * 0.02
     axes.set_ylim(min(span) - 0.08 * spread, max(span) + 0.3 * spread)   # Headroom for the legend
@@ -1638,6 +1648,8 @@ def _bayes_inputs_panel(figure, summary):
                             ('Evidence day', 0.86, 'right'), ('week', 0.995, 'right')):
         table.text(x, -1.05, title, ha=align, va='center', fontsize=size, fontweight='bold', color='white')
     used = {'day': 'A, B', 'week': 'Weekly', 'both': 'A, B, Weekly'}
+    if any(model.get('same_as') for model in models):   # Weekly repeats A: the daily inputs drive it
+        used.update(day='A, B, Weekly', week='none today')
     for y, row in enumerate(rows):
         value, shade = _bayes_value_text(row)
         if row['provisional']:
