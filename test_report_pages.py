@@ -784,7 +784,7 @@ class MaxPainPageTests(unittest.TestCase):
 
 
 class BayesianPageTests(unittest.TestCase):
-    """Forecast pages 2 and 3 on test_bayesian_OGN's synthetic store."""
+    """Forecast pages 2 through 4 on test_bayesian_OGN's synthetic store."""
 
     @classmethod
     def setUpClass(cls):
@@ -793,6 +793,7 @@ class BayesianPageTests(unittest.TestCase):
         import test_bayesian_OGN
         cls.fixtures = test_bayesian_OGN
         cls.conformal = importlib.import_module('conformal-OGN')
+        cls.garch = importlib.import_module('garch-OGN')
         spec = importlib.util.spec_from_file_location(
             'ogn_bayesian_page_test', Path(__file__).with_name('Option-OGN.py'))
         cls.module = importlib.util.module_from_spec(spec)
@@ -805,7 +806,7 @@ class BayesianPageTests(unittest.TestCase):
         self.data_root = self.root / 'MarketData_Parquet'
         self.fixtures.build_store(self.data_root, n=480)
 
-    def report(self, symbol='NIFTY', batch=False, forecasts=('bayesian', 'conformal'), **options):
+    def report(self, symbol='NIFTY', batch=False, forecasts=('bayesian', 'conformal', 'garch'), **options):
         """(pages in order, texts of each saved page, console) of a technical + forecasts + candlestick report."""
         frame = pd.read_parquet(self.data_root / 'Indices' / 'Processed' / 'NIFTY.parquet')
         frame = frame.assign(Date=pd.to_datetime(frame['Date']), Volume=1000.0)
@@ -814,12 +815,13 @@ class BayesianPageTests(unittest.TestCase):
 
         def record(figure, pdf_pages, live_data=False):
             saved.append(' '.join(text.get_text() for text in figure.texts))
-            order.append('conformal' if 'Conformal Forecast' in saved[-1] else 'bayesian')
+            order.append(next(name for name in forecasts if f'{name} forecast' in saved[-1].lower()))
             save(figure, pdf_pages, live_data)
 
         with self.fixtures.store_root(self.root), \
                 patch.object(self.module, '_bayesian_module', return_value=self.fixtures.bayes), \
                 patch.object(self.conformal, 'bayes', self.fixtures.bayes), \
+                patch.object(self.garch, 'bayes', self.fixtures.bayes), \
                 patch.object(self.module, 'CHARTS_DIR', self.root / 'charts'), \
                 patch.object(self.module, 'REPORT_SECTIONS', sections), \
                 patch.object(self.module, 'load_analysis_frame', return_value=(frame, 'test')), \
@@ -834,7 +836,7 @@ class BayesianPageTests(unittest.TestCase):
 
     def test_page_two_is_the_forecast_and_a_ticker_s_first_report_trains_it(self):
         order, saved, output = self.report()
-        self.assertEqual(order, ['technical', 'bayesian', 'conformal', 'candlesticks'])
+        self.assertEqual(order, ['technical', 'bayesian', 'conformal', 'garch', 'candlesticks'])
         self.assertIn('Recomputing from the last scheduled retrain (2021-11-01): no saved state yet.', output)
         self.assertIn('[bayesian] forecast for 2021-11-18: A ', output)
         self.assertTrue((self.data_root / 'Bayesian' / 'Models' / 'NIFTY.npz').exists())
@@ -855,6 +857,14 @@ class BayesianPageTests(unittest.TestCase):
         for row in conformal.itertuples():
             self.assertIn(f"Median move   {row.move_median_pct:+.2f}%", saved[1])
             self.assertIn(f"Conformal   {row.move_low_pct:+.2f}% to {row.move_high_pct:+.2f}%", saved[1])
+        self.assertIn('NIFTY   FHS-GARCH Forecast   |   for Thu 18 Nov 2021', saved[2])
+        self.assertIn('same as A', saved[2])
+        self.assertEqual(saved[2].count('3-way overlap'), 3)
+        self.assertTrue((self.data_root / 'GARCH' / 'Models' / 'NIFTY.json').exists())
+        garch = pd.read_csv(self.data_root / 'GARCH' / 'forecasts.csv')
+        self.assertEqual(list(garch.model), ['A', 'B'])
+        for row in garch.itertuples():
+            self.assertIn(f"FHS-GARCH   {row.move_low_pct:+.2f}% to {row.move_high_pct:+.2f}%", saved[2])
         self.assertEqual(len(list((self.root / 'charts').glob('NIFTY_Analysis_*.pdf'))), 1)
 
         order, saved, output = self.report()   # Like a second python bayesian-OGN.py NIFTY: nothing new to learn
@@ -862,6 +872,7 @@ class BayesianPageTests(unittest.TestCase):
         self.assertIn('NIFTY: 0 session(s) added', output)
         self.assertIn('saved models plus 0 sessions', saved[0])
         self.assertIn('0 horizons trained', saved[1])
+        self.assertIn('0 filters trained, 2 reused', saved[2])
 
     def test_conformal_can_run_without_updating_bayesian_models(self):
         with patch.object(self.fixtures.bayes, 'train_and_forecast', side_effect=AssertionError('Bayesian fit')):
@@ -871,19 +882,50 @@ class BayesianPageTests(unittest.TestCase):
         self.assertNotIn('Midpoint gap', saved[0])
         self.assertFalse((self.data_root / 'Bayesian' / 'Models').exists())
 
+    def test_garch_can_run_without_the_other_forecasts(self):
+        order, saved, _ = self.report(forecasts=('garch',))
+        self.assertEqual(order, ['technical', 'garch', 'candlesticks'])
+        self.assertIn('GJR gamma', saved[0])
+        self.assertNotIn('3-way overlap', saved[0])
+        self.assertFalse((self.data_root / 'Bayesian' / 'Models').exists())
+        self.assertFalse((self.data_root / 'Conformal').exists())
+
+    def test_page_four_distinguishes_overlap_disagreement_and_missing_bands(self):
+        with self.fixtures.store_root(self.root), patch.object(self.garch, 'bayes', self.fixtures.bayes):
+            s = self.fixtures.quiet(self.garch.train_and_forecast, 'STOCK', card=False)[0]['summary']
+        s['models'][0].update(move=(-0.01, 0.03), median=0.0)
+        peers = [dict(models=[dict(m, move=band) for m in s['models']])
+                 for band in ((-0.01, 0.009), (-0.015, 0.02))]
+        peers[0]['models'][2]['move'] = (0.06, 0.07)
+        document = Mock()
+        self.module.plot_garch_forecast(s, document, *peers)
+        figure = document.savefig.call_args.args[0]
+        body = ' '.join(text.get_text() for text in figure.texts)
+        self.assertIn('3-way overlap   -1.00% to +0.90%', body)
+        self.assertIn('Midpoints: 2 up, 1 down', body)
+        self.assertIn('FHS 1.14x', body)
+        self.assertIn('No 3-way overlap', body)
+        self.assertIn('3-way overlap unavailable', body)
+        intervals = figure.axes[0].collections
+        self.assertEqual(len(intervals), 1)
+        np.testing.assert_allclose(intervals[0].get_segments()[0][:, 0], [-0.01, 0.009])
+
     def test_other_series_earlier_windows_and_batch_runs_skip_the_page(self):
         order, saved, output = self.report('SPX')
         self.assertIn("[bayesian skipped] Unknown ticker 'SPX'", output)
         self.assertIn("[conformal skipped] Unknown ticker 'SPX'", output)
+        self.assertIn("[garch skipped] Unknown ticker 'SPX'", output)
         order, saved, output = self.report(days='100d-5d')
         self.assertIn('[bayesian] Skipped: the window ends', output)
         self.assertIn('[conformal] Skipped: the window ends', output)
+        self.assertIn('[garch] Skipped: the window ends', output)
         order, saved, output = self.report(batch=True)
         self.assertNotIn('bayesian', output)
         self.assertEqual(order, ['technical', 'candlesticks'])
         self.assertEqual(saved, [])
         self.assertFalse((self.data_root / 'Bayesian').exists())
         self.assertFalse((self.data_root / 'Conformal').exists())
+        self.assertFalse((self.data_root / 'GARCH').exists())
 
     def test_page_draws_the_card_numbers_without_overlaps(self):
         with self.fixtures.store_root(self.root):

@@ -8,6 +8,7 @@ statsmodels              # OLS, cointegration, Granger causality
 scipy
 scikit-learn             # mutual information (k-NN estimator) for COMP
 lightgbm>=4.0            # quantile trees for the conformal forecast
+arch>=7.0                # asymmetric GARCH fit for filtered historical simulation
 dtaidistance             # dynamic time warping for COMP
 vollib>=1.0.11
 

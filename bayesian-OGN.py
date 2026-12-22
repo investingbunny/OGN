@@ -884,7 +884,8 @@ def option_data(symbol: str, prices: Prices, refresh: bool = False):
     spot_of_day = pd.Series(prices.close, index=pd.DatetimeIndex(prices.dates))
     rows = []
     for date, day in (nearest.groupby('Date', sort=True) if not nearest.empty else []):
-        spot = day['UndrlygPric'].median() if 'UndrlygPric' in day.columns else np.nan
+        underlying = day.get('UndrlygPric')
+        spot = underlying.median() if underlying is not None and underlying.notna().any() else np.nan
         if not np.isfinite(spot) or spot <= 0:
             spot = float(spot_of_day.get(date, np.nan))
         rows.append({'Date': date, **option_day_features(day, spot)})
@@ -1765,7 +1766,8 @@ class Bundle:
             names={'day': [self.specs[j].name for j in day], 'week': [self.specs[j].name for j in week]})
 
 
-def build_bundle(store: Store, ticker: str, refresh_cache: bool = False) -> Bundle:
+def build_bundle(store: Store, ticker: str, refresh_cache: bool = False, *, prices_only: bool = False) -> Bundle:
+    """Prices, option calendar and targets; return-only models need no predictor CSV or macro series."""
     symbol, kind = resolve_ticker(ticker)
     prices = load_prices(store, symbol, kind)
     if prices is None or len(prices.dates) < 2:
@@ -1773,13 +1775,14 @@ def build_bundle(store: Store, ticker: str, refresh_cache: bool = False) -> Bund
     calendar = Calendar(prices.dates, nse_holidays(store))
     sessions = np.r_[prices.dates, calendar.next_session(prices.dates[-1])]
     path = inputs_path_for(symbol)
-    specs, notes = read_inputs(path, store)
+    specs, notes = ([], []) if prices_only else read_inputs(path, store)
     options, expiries = option_data(symbol, prices, refresh_cache)
     features = build_features(specs, store, prices, calendar, sessions, options, expiries)
     ends, left = weekly_blocks(sessions, expiries, calendar)
     vol = ewma_vol(prices.move, len(sessions))
     rows = build_rows(prices, vol, ends, left)
-    interventions, reasons, C = intervention_flags(sessions, vix_shock_days(store))
+    shocks = np.empty(0, dtype='datetime64[D]') if prices_only else vix_shock_days(store)
+    interventions, reasons, C = intervention_flags(sessions, shocks)
     return Bundle(symbol, kind, prices, calendar, sessions, path, specs, notes, features, expiries,
                   ends, left, vol, rows, schedule_flags(sessions), interventions, reasons, C)
 
@@ -2728,7 +2731,7 @@ def write_pdf(path: Path, bundle: Bundle, frame: pd.DataFrame, records: dict, en
 
 
 def backtest_window(bundle: Bundle, start, end, holdout: bool) -> Tuple[int, int, bool, List[str]]:
-    """Inclusive session bounds, holdout flag and warnings shared by both walk-forwards."""
+    """Inclusive session bounds, holdout flag and warnings shared by the walk-forwards."""
     dates = bundle.prices.dates
     start, end = np.datetime64(start, 'D'), np.datetime64(end, 'D')
     notes = []

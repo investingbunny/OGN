@@ -9,7 +9,6 @@ not its posteriors. The 90% target is for a future move, not for the probability
 """
 
 import argparse
-import datetime
 import hashlib
 import importlib
 import json
@@ -18,7 +17,8 @@ from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
-import pandas as pd
+
+import range_reports
 
 bayes = importlib.import_module('bayesian-OGN')
 
@@ -167,38 +167,15 @@ def walk_forward(data, lo: int, hi: int, cache=None):
 
 
 def load_cache(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    try:
-        cache = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(cache, dict):
-            raise ValueError('expected a per-horizon model table')
-        return cache
-    except ValueError as error:
-        bayes.say(f'  Rebuilding unreadable {path.name}: {error}')
-        return {}
+    return range_reports.load_cache(bayes, path)
 
 
 def forecast_summary(bundle, forecast, windows) -> dict:
-    t = bundle.n_hist
-    models = []
-    for key in ('A', 'B', 'W'):
-        repeat = key == 'W' and bundle.left[t] == 1
-        item = forecast['A' if repeat else key]
-        end = bundle.ends[t] if key == 'W' else bundle.sessions[t]
-        move = median = None
-        if not item['reason']:
-            move = (math.expm1(item['move_low']), math.expm1(item['move_high']))
-            median = math.expm1(item['move_median'])
-        models.append(dict(item, key=key, end=bayes.day_text(end), same_as='A' if repeat else None,
-                           move=move, median=median))
+    summary = range_reports.forecast_summary(bayes, bundle, forecast)
     trained = [m for m, w in windows.items() if not w.reason and not w.reused]
     reused = [m for m, w in windows.items() if w.reused]
-    return dict(symbol=bundle.symbol, session=bayes.day_text(bundle.sessions[t]),
-                last_day=bayes.day_text(bundle.prices.dates[-1]), last_close=float(bundle.prices.close[-1]),
-                inputs_file=bundle.inputs_path.name, coverage=COVERAGE, models=models,
-                trained=trained, reused=reused, provisional=bayes.provisional_inputs(bundle, t),
-                stale=bayes.stale_session(bundle), review=bundle.prices.review)
+    return dict(summary, inputs_file=bundle.inputs_path.name, trained=trained, reused=reused,
+                provisional=bayes.provisional_inputs(bundle, bundle.n_hist))
 
 
 def print_card(summary):
@@ -212,33 +189,8 @@ def print_card(summary):
     if s['review']:
         bayes.say(f"Review possible unadjusted splits or bonuses: {', '.join(s['review'][-5:])}.")
     for item in s['models']:
-        sessions = '1 session' if item['h'] == 1 else f"{item['h']} sessions"
-        title = {'A': 'A: next close vs previous close', 'B': 'B: next close vs next open',
-                 'W': f"Weekly: {item['end']} close vs last close ({sessions})"}[item['key']]
-        bayes.say(f"\n{title}" + ('; same as A' if item['same_as'] else ''))
-        if item['reason']:
-            bayes.say(f"  Unavailable: {item['reason']}")
-            continue
-        low, high = item['move']
-        bayes.say(f"  Median move {item['median']:+.2%}   {COVERAGE:.0%} move range {low:+.2%} to {high:+.2%}"
-                  f"   |   {item['train']} fit / {item['calibration']} calibration")
-        if item['key'] != 'B':
-            bayes.say(f"  Close range {s['last_close'] * (1 + low):,.2f} to {s['last_close'] * (1 + high):,.2f}")
+        range_reports.print_move(bayes, s, item, f"{item['train']} fit / {item['calibration']} calibration")
     bayes.say("\nLightGBM + exponentially weighted CQR. Coverage is a target, not a guarantee or up-odds.")
-
-
-def log_forecast(path: Path, summary):
-    rows = []
-    created = datetime.datetime.now().isoformat(timespec='seconds')
-    for item in summary['models']:
-        if item['same_as']:
-            continue
-        pct = [round(100 * v, 4) for v in (*item['move'], item['median'])] if item['move'] else ['', '', '']
-        rows.append(dict(ticker=summary['symbol'], session=summary['session'], model=item['model'],
-                         end=item['end'], created=created, move_low_pct=pct[0], move_high_pct=pct[1],
-                         move_median_pct=pct[2], train=item['train'], calibration=item['calibration'],
-                         reason=item['reason'], provisional=' '.join(summary['provisional'])))
-    bayes.write_forecast_log(path, summary['symbol'], summary['session'], rows)
 
 
 def train_and_forecast(ticker: str, rebuild: bool = False, card: bool = True, *, bundle=None) -> dict:
@@ -262,60 +214,8 @@ def train_and_forecast(ticker: str, rebuild: bool = False, card: bool = True, *,
               f"{len(summary['trained'])} horizons trained, {len(summary['reused'])} reused.")
     if card:
         print_card(summary)
-    log_forecast(root / 'forecasts.csv', summary)
+    range_reports.log_forecast(bayes, root / 'forecasts.csv', summary, ('train', 'calibration'))
     return dict(bundle=bundle, forecast=records[t], summary=summary, path=path)
-
-
-def score_text(scores) -> str:
-    if not scores:
-        return 'No resolved predictions with sufficient history'
-    return (f"{scores['n']} of {scores['total']} scored   |   Coverage {scores['coverage']:.1%}   |   "
-            f"Mean width {scores['width_pct']:.2f} pp   |   Median forecast MAE {scores['mae_pct']:.2f} pp")
-
-
-def write_pdf(path: Path, bundle, frame: pd.DataFrame, summary: dict, holdout: bool):
-    from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
-    from matplotlib.figure import Figure
-    from matplotlib.ticker import PercentFormatter
-
-    figure = Figure(figsize=(14, 9), facecolor='white')
-    axes = figure.subplots(3, 1, sharex=True)
-    figure.subplots_adjust(left=0.075, right=0.965, top=0.84, bottom=0.11, hspace=0.48)
-    figure.suptitle(f"{bundle.symbol}   Conformal backtest   |   {frame.date.iloc[0]} to {frame.date.iloc[-1]}",
-                    fontsize=20, weight='bold', y=0.97)
-    figure.text(0.075, 0.902, f"LightGBM + weighted CQR   |   {bundle.inputs_path.name}   |   "
-                f"{COVERAGE:.0%} target band (shaded), median (line), realized moves (dots), misses (red)"
-                + ('   |   Includes holdout' if holdout else ''), fontsize=11)
-    titles = {'A': 'A   |   Previous close to close', 'B': 'B   |   Open to close',
-              'W': 'Weekly   |   Block start to end'}
-    for axis, (key, title) in zip(axes, titles.items()):
-        axis.set_title(title, loc='left', fontsize=12, weight='bold', color='#1f3864')
-        axis.set_title(score_text(summary.get(key)), loc='right', fontsize=10)
-        if key not in summary:
-            axis.set_axis_off()
-            continue
-        part = frame[(frame['group'] == key) & frame.block_start]
-        when = pd.to_datetime(part.date)
-        low, median, high, actual = (np.expm1(part[col].to_numpy(float))
-                                     for col in ('move_low', 'move_median', 'move_high', 'move'))
-        valid = np.isfinite(low) & np.isfinite(actual)
-        missed = (actual < low) | (actual > high)
-        axis.axhline(0, color='#888888', lw=0.7)
-        axis.fill_between(when, low, high, color='#08766e', alpha=0.15)
-        axis.vlines(when, low, high, color='#08766e', alpha=0.32, linewidth=0.8)
-        axis.plot(when, median, color='#08766e', lw=1, marker='.', markersize=3)
-        axis.scatter(when[valid], actual[valid], c=np.where(missed[valid], '#c62828', '#1f3864'), s=11, zorder=3)
-        axis.yaxis.set_major_formatter(PercentFormatter(1))
-        axis.spines[['top', 'right']].set_visible(False)
-        axis.grid(axis='y', alpha=0.2)
-        axis.tick_params(labelbottom=True, labelsize=8)
-    locator = AutoDateLocator(minticks=3, maxticks=9)
-    axes[0].xaxis.set_major_locator(locator)
-    axes[0].xaxis.set_major_formatter(ConciseDateFormatter(locator))
-    figure.text(0.075, 0.04, 'Dates are forecast sessions. Weekly scores use block starts only. '
-                'Scores exclude unavailable ranges and outcomes not resolved by the end date. '
-                'pp = percentage points.', fontsize=10)
-    figure.savefig(path, format='pdf')
 
 
 def run_backtest(ticker: str, start, end, holdout: bool = False) -> dict:
@@ -325,39 +225,8 @@ def run_backtest(ticker: str, start, end, holdout: bool = False) -> dict:
     for note in bundle.notes + notes:
         bayes.say(f'  {note}')
     records, _ = walk_forward(bundle.engine_data(), lo, hi)
-    outcomes, starts = bayes.outcome_table(bundle), bayes.block_starts(bundle)
-    rows = []
-    for t, record in records.items():
-        for key, item in record.items():
-            move = outcomes.get((key, t), (None, np.nan))[1]
-            if key == 'W' and bundle.ends[t] > bundle.sessions[hi]:
-                move = np.nan  # Do not reach past the test end, even just to score a weekly close.
-            rows.append(dict(item, date=bayes.day_text(bundle.sessions[t]), t=t, group=key,
-                             block_start=key != 'W' or bool(starts[t]), move=move))
-    frame = pd.DataFrame(rows)
-    summary = {}
-    bayes.say(f"  {bundle.symbol} walk-forward, {COVERAGE:.0%} target (weekly: block starts only)")
-    for key, group in frame[frame.block_start].groupby('group'):
-        scored = group.dropna(subset=['move', 'move_low', 'move_median', 'move_high'])
-        if scored.empty:
-            bayes.say(f'  {key}: no resolved predictions with sufficient history.')
-            continue
-        coverage = scored.move.between(scored.move_low, scored.move_high).mean()
-        width = (np.expm1(scored.move_high) - np.expm1(scored.move_low)).mean() * 100
-        mae = (np.expm1(scored.move_median) - np.expm1(scored.move)).abs().mean() * 100
-        summary[key] = dict(n=len(scored), total=len(group), coverage=coverage, width_pct=width, mae_pct=mae)
-        bayes.say(f"  {key}: {score_text(summary[key])}")
-    if not summary:
-        raise bayes.UserError('No forecasts to score. Choose a later range with more training history.')
-    period = '-'.join(pd.Timestamp(bundle.sessions[t]).strftime('%d%m%Y') for t in (lo, hi))
-    stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    path = bayes.charts_dir() / f'{bundle.symbol}_Conformal_{period}_{stamp}.csv'
-    bayes.write_prediction_csv(path, bundle, frame)
-    pdf = path.with_suffix('.pdf')
-    bayes.write_atomic(pdf, lambda p: write_pdf(p, bundle, frame, summary, touches))
-    bayes.say(f'  PDF: {pdf}')
-    bayes.say(f'  CSV: {path}')
-    return dict(frame=frame, summary=summary, csv=path, pdf=pdf)
+    return range_reports.backtest_report(bayes, bundle, records, hi, touches, 'Conformal',
+                                         f'LightGBM + weighted CQR   |   {bundle.inputs_path.name}')
 
 
 def main(argv=None):

@@ -18,12 +18,14 @@ python Option-OGN.py List "<file>.parquet" 20 # PDF, latest 20 rows of any Parqu
 python diagnose_store.py --deep 10 --timing # read-only health/cost report
 python bayesian-OGN.py NIFTY                # Bayesian next-day/weekly odds
 python conformal-OGN.py NIFTY               # LightGBM median moves and 90% prediction ranges
+python garch-OGN.py NIFTY                   # GJR-GARCH volatility and empirical move ranges
 ```
 
 Bayesian forecasts: [daily routine](#daily-routine), [decision matrix](#decision-matrix),
 [forecast page](#forecast-page-in-the-option-ogn-report) and [maintenance and tuning](#maintenance-and-tuning).
-`python Option-OGN.py NIFTY` shows the Bayesian forecast on page 2 and the
-[conformal comparison](#conformal-forecasts) on page 3.
+`python Option-OGN.py NIFTY` shows the Bayesian forecast on page 2, the
+[conformal comparison](#conformal-forecasts) on page 3 and the
+[FHS-GARCH three-way comparison](#fhs-garch-forecasts) on page 4.
 
 **Before downloading:** `MarketData_Parquet` must exist under
 `C:\OGN-OneDrive\OneDrive\Github projects\OGN`. Missing store: exit code 1, no creation/download.
@@ -56,7 +58,8 @@ online-only files; JSON and `--timing` rewrite copies go to the temp folder.
 | [models.py](models.py) | Estimator dispatch: `get_estimator(price_data, window, clean)`. |
 | [bayesian-OGN.py](bayesian-OGN.py) | [Bayesian](#bayesian-forecasts) next-day/weekly up-odds, move ranges and walk-forward backtests. |
 | [conformal-OGN.py](conformal-OGN.py) | [Conformal](#conformal-forecasts) next-day/weekly move ranges and walk-forward backtests. |
-| [bayesian_inputs.csv](bayesian_inputs.csv) | Inputs shared by both forecasters; switch each on or off with `Enabled`. |
+| [garch-OGN.py](garch-OGN.py) | [FHS-GARCH](#fhs-garch-forecasts) conditional volatility, empirical move ranges and walk-forward backtests. |
+| [bayesian_inputs.csv](bayesian_inputs.csv) | Inputs shared by Bayesian and conformal forecasts; switch each on or off with `Enabled`. |
 
 ## Analysis CLI
 
@@ -114,7 +117,8 @@ PDF metadata also records this provenance as `Keywords: live_data`.
 The console prints each saved PDF's full path, including custom relative names.
 
 Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report)
--> [conformal forecast](#conformal-forecasts) -> candlesticks -> swing structure -> pivots -> formations -> max pain & PCR
+-> [conformal forecast](#conformal-forecasts) -> [FHS-GARCH](#fhs-garch-forecasts)
+-> candlesticks -> swing structure -> pivots -> formations -> max pain & PCR
 -> trendlines -> volatility -> guide -> option IV by
 expiry -> optional comparison -> one Schiller page, once per PDF: US Shiller and Indian NIFTY
 valuations side by side ([US](#us-schiller-valuation) blue, [India](#india-schiller--nifty) green).
@@ -124,7 +128,7 @@ skip it; uncomment it to append it once per PDF.
 Macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
 
 In [Option-OGN.py](Option-OGN.py), comment `REPORT_SECTIONS` entries to disable sections:
-`technical`, `bayesian`, `conformal`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
+`technical`, `bayesian`, `conformal`, `garch`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
 `volatility`, `volatility_guide`, `option_overlay`, `comparison`,
 `japan_macro`, `schiller`. `VOLATILITY_PANELS` controls individual panels.
 Unavailable sections print a reason without removing other pages.
@@ -851,18 +855,18 @@ Each trading day, between GIFT Nifty's 2:45 AM close and the 9:15 AM IST open:
 ```powershell
 cd C:\Personal\OGN                # the scripts folder
 python "OGN v2.0-download.py"     # 1. bring MarketData_Parquet up to date
-python Option-OGN.py NIFTY        # 2. PDF: Bayesian page 2, conformal page 3 (add --live for live option IV)
+python Option-OGN.py NIFTY        # 2. PDF: Bayesian, conformal and FHS-GARCH on pages 2-4
 python Option-OGN.py RELIANCE     # 3. optional: one report per extra ticker
 ```
 
-Step 2 updates both models on one data snapshot and logs their forecasts just like the standalone
-commands. The first report trains both automatically; reading the option chain for the first time can
-take a few minutes. Running either standalone command again prints its card without retraining on
-unchanged data.
+Step 2 updates all three models on one data snapshot and logs their forecasts just like the standalone
+commands. The first report trains them automatically; reading the option chain for the first time can
+take a few minutes. Running a standalone command again prints its card without retraining on
+unchanged data. `--live` adds live option IV to the report, not to the forecasts.
 
 Nothing is copied or edited day to day. An evening run gives a preview, but inputs marked `*` can still
-change, so rerun both commands in the morning. The logs are `Bayesian\forecasts.csv` and
-`Conformal\forecasts.csv` under `MarketData_Parquet`.
+change, so rerun both commands in the morning. The logs are `Bayesian\forecasts.csv`,
+`Conformal\forecasts.csv` and `GARCH\forecasts.csv` under `MarketData_Parquet`.
 
 ### Decision matrix
 
@@ -1147,10 +1151,52 @@ apply to both pages; disabling `bayesian` leaves a standalone conformal page.
   over the same dates. Compare only resolved rows with both bands; use `block_start` for weekly
   scores so a week is counted once.
 
+## FHS-GARCH Forecasts
+
+[garch-OGN.py](garch-OGN.py) models how shocks change volatility. Unlike another quantile
+regression, it adds an explicit volatility process to the Bayesian and conformal forecasts.
+Install `arch` with the updated requirements, then run the report or the independent commands:
+
+```powershell
+pip install -r requirements.txt
+python garch-OGN.py NIFTY                                     # train/update and print the forecast
+python garch-OGN.py RELIANCE --rebuild                        # refit both filters and refresh the option cache
+python garch-OGN.py NIFTY --test 01012024-31122024            # walk-forward backtest, PDF + CSV
+python garch-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the latest 6 months
+```
+
+**Page 4** shows the three 90% move ranges for each horizon on a common scale. The diamond is the
+FHS median. `FHS 1.20x` beside a peer means the FHS band is 20% wider than that peer's. Up/down/flat
+is the sign of each band's unrounded midpoint, which can differ from its median. The narrow line is
+the intersection of all three ranges, from the largest lower bound to the smallest upper bound.
+Disjoint and unavailable bands are labelled separately. The overlap has **no 90% coverage claim**,
+and midpoint agreement isn't a trading signal. The page follows the same latest-session eligibility
+rules as page 2 and can run without the other two pages.
+
+- **Inputs:** A uses split-adjusted close-to-close log returns; B uses open-to-close log returns.
+  The standalone model needs no predictor CSV, SPX or GIFT. It uses the same stored prices,
+  trading calendar and option expiry blocks as the other engines.
+- **First run and updates:** each filter needs at least 250 usable returns at refit. The first run
+  fits GJR-GARCH(1,1) on up to 1,250 prior sessions at the scheduled refit (monthly by default),
+  then filters subsequent returns. The parameters, next variance and standardized shocks live in
+  `MarketData_Parquet\GARCH\Models\<TICKER>.json`. Later runs add only newly resolved returns.
+  A new refit date or a revision to the history behind a filter rebuilds it automatically.
+- **Filtered historical simulation:** `arch` estimates the variance equation by Gaussian
+  quasi-likelihood. Positive gamma means a negative shock adds more variance than an equally large
+  positive shock. The forecast uses the empirical standardized shocks, not normal quantiles.
+  One session uses the full shock sample. Weekly uses 20,000 reproducible paths that resample shocks,
+  update variance after each step and compound A returns to expiry or week end. With one session left
+  Weekly repeats A. Volatility is the horizon's log-return standard deviation, not annualized.
+- **Backtest:** `--test` does not read or modify live filters or logs. It writes
+  `charts\<TICKER>_GARCH_<DDMMYYYY-DDMMYYYY>_<time>.pdf` and `.csv` with the same range scores
+  and log-return columns as the conformal backtest. Compare resolved rows on the same `date` and
+  `group`, restricting Weekly to `block_start`. Neither the model nor the scoring uses outcomes
+  from beyond the test end.
+
 ## Regression Checks
 
 ```powershell
-python -m unittest test_option_overlay test_comparison test_japan_macro test_valuation_macro test_market_data test_technical_chart test_report_pages test_bayesian_OGN test_conformal_OGN -v
+python -m unittest test_option_overlay test_comparison test_japan_macro test_valuation_macro test_market_data test_technical_chart test_report_pages test_bayesian_OGN test_conformal_OGN test_garch_OGN -v
 ```
 
 statsmodels/scikit-learn/dtaidistance: comparisons; scipy: fits/pivots; vollib>=1.0.11: IV;

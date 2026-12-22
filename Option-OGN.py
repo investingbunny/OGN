@@ -13,7 +13,7 @@ multi-panel technical analysis charts including:
   - Swing-trading pages: reversal candles (pandas-ta-classic), swing structure (swingtrend),
     confirmed pivots and ATR-normalized formations (scipy)
 
-Report pages: technical -> Bayesian forecast -> conformal forecast (both for the next session;
+Report pages: technical -> Bayesian forecast -> conformal forecast -> FHS-GARCH (next session;
 single-symbol reports on the latest day) -> candlesticks -> swing structure -> pivots -> formations
 -> max pain & PCR -> trendlines -> volatility -> volatility guide -> option IV
 (next 3 monthly expiries, plus the next 5 expiries when weekly contracts are listed)
@@ -199,6 +199,7 @@ REPORT_SECTIONS = [
     'technical',    # multi-panel indicator chart for the first symbol
     'bayesian',         # bayesian-OGN.py's forecast card as a page; single-symbol reports on the latest day
     'conformal',        # conformal-OGN.py's move ranges beside the Bayesian ranges when available
+    'garch',            # garch-OGN.py's filtered historical simulation and three-way comparison
     'candlesticks',     # recent reversal candles (pandas-ta-classic) and their follow-through
     'swing_structure',  # swingtrend trend, breaks of structure and change-of-character level
     'pivots',           # SciPy-confirmed pivot highs / lows: nearest support and resistance
@@ -247,6 +248,7 @@ TECHNICAL_WINDOW_YEARS = 1
 # ── Bayesian forecast page (after the technical page) ─────────────────────
 BAYES_TAG_COLOURS = {'GREEN': '#1a7f37', 'RED': '#c62828', 'GRAY': '#6b7075'}
 BAYES_MODEL_COLOURS = {'A': '#4472c4', 'B': '#c88a04', 'W': '#7b2cbf'}
+RANGE_COLOURS = {'Bayesian': '#4472c4', 'Conformal': '#08766e', 'FHS-GARCH': '#773c96'}
 BAYES_PRICE_SESSIONS = 35     # Recent closes drawn before the forecast ranges
 BAYES_UP, BAYES_DOWN = TREND_SUPPORT_COLOUR, TREND_RESISTANCE_COLOUR   # Pushes towards up / down
 
@@ -1464,7 +1466,7 @@ BAYES_FUTURE_STEP = 7                     # Price-chart units from the last clos
 BAYES_NOTES_TOP = 0.088                   # Reading notes along the bottom
 
 def _bayesian_module():
-    """Share the hyphenated module with the conformal engine."""
+    """Share the hyphenated module with the other forecast engines."""
     return importlib.import_module('bayesian-OGN')
 
 
@@ -1766,7 +1768,7 @@ def plot_bayesian_forecast(summary, pdf_pages):
 def bayesian_analysis(ticker, pdf_pages):
     """Update the ticker's models as `python bayesian-OGN.py TICKER` does, then draw its card as a page.
 
-    Return the result so the conformal page can use the very same input snapshot.
+    Return the result so the following pages can use the very same input snapshot.
     """
     bayes = _bayesian_module()
     try:
@@ -1786,31 +1788,28 @@ def bayesian_analysis(ticker, pdf_pages):
     return result
 
 
-def plot_conformal_forecast(summary, pdf_pages, bayesian=None):
-    """Compare move intervals on a common scale, never the Bayesian up-probability intervals."""
+def _range_page(summary, name, subtitle, peers):
+    """One common move scale for all horizons and engines on the page."""
     figure = plt.figure(figsize=(30, 17), facecolor='white')
-    figure.suptitle(_forecast_title(summary, 'Conformal'), fontsize=28, fontweight='bold', y=0.977)
-    teal, blue, ink = '#08766e', '#4472c4', '#1f3864'
-    figure.text(0.04, 0.937, f"LightGBM quantiles + exponentially weighted CQR   |   {summary['inputs_file']}   |   "
-                f"{len(summary['trained'])} horizons trained, {len(summary['reused'])} reused   |   "
-                f"python conformal-OGN.py {summary['symbol']}", fontsize=16, color='#454c50')
+    figure.suptitle(_forecast_title(summary, name), fontsize=28, fontweight='bold', y=0.977)
+    figure.text(0.04, 0.937, subtitle, fontsize=16, color='#454c50')
     alerts = []
     if summary['stale']:
         alerts.append(f"Prices behind {summary['stale']}: run the downloader first.")
-    if summary['provisional']:
-        alerts.append(f"Provisional inputs: {', '.join(summary['provisional'])}. Rerun before the open.")
+    provisional = dict.fromkeys(key for card in [summary, *peers] for key in card.get('provisional', {}))
+    if provisional:
+        alerts.append(f"Provisional inputs: {', '.join(provisional)}. Rerun before the open.")
     if summary['review']:
         alerts.append(f"Check for unadjusted splits or bonuses: {', '.join(summary['review'][-5:])}.")
     if alerts:
         _bayes_wrap(figure, 0.04, 0.915, '   '.join(alerts), 210, fontsize=14, color='#b45309')
 
-    reference = {m['key']: m['move'] for m in bayesian['models']} if bayesian else {}
     for x, title in ((0.04, 'Forecast horizon'), (0.305, f"{summary['coverage']:.0%} move ranges"),
-                     (0.715, 'Range comparison' if reference else 'Conformal ranges')):
-        figure.text(x, 0.832, title, fontsize=20, fontweight='bold', color=ink)
-    figure.text(0.453, 0.832, 'Diamond = conformal median', fontsize=15, color=teal)
+                     (0.715, 'Range comparison' if peers else f'{name} ranges')):
+        figure.text(x, 0.832, title, fontsize=20, fontweight='bold', color='#1f3864')
+    figure.text(0.453, 0.832, f'Diamond = {name} median', fontsize=15, color=RANGE_COLOURS[name])
     axes = figure.add_axes((0.305, 0.175, 0.37, 0.63))
-    bands = list(reference.values()) + [m['move'] for m in summary['models']]
+    bands = [m['move'] for card in [summary, *peers] for m in card['models']]
     limit = 1.12 * max([abs(v) for band in bands if band for v in band] + [0.005])
     axes.set(xlim=(-limit, limit), ylim=(0, 3), yticks=[])
     axes.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f'{value:+.1%}' if value else '0%'))
@@ -1819,28 +1818,45 @@ def plot_conformal_forecast(summary, pdf_pages, bayesian=None):
     axes.grid(axis='x', color='#d5dadd', alpha=0.7)
     axes.axvline(0, color='#555555', linewidth=1.5, linestyle='--')
     axes.set_axisbelow(True)
+    return figure, axes
+
+
+def _range_horizon(figure, i, model):
+    key = model['key']
+    y, centre = 2.5 - i, 0.7 - 0.21 * i
+    if i:
+        figure.add_artist(plt.Line2D([0.04, 0.96], [centre + 0.105] * 2, color='#d5dadd'))
+    title = {'A': 'A   |   Next close', 'B': 'B   |   Intraday',
+             'W': f"Weekly   |   {_bayes_day(model['end'])}"}[key]
+    basis = 'From the next open' if key == 'B' else 'From the last close'
+    if key == 'W':
+        basis += '   |   same as A' if model['same_as'] else f"   |   {model['h']} sessions left"
+    figure.text(0.04, centre + 0.053, title, fontsize=23, fontweight='bold', color='#1f3864')
+    figure.text(0.04, centre + 0.016, basis, fontsize=17, color='#454c50')
+    if not model['move']:
+        _bayes_wrap(figure, 0.04, centre - 0.012, model['reason'], 48, fontsize=15, color='#b45309')
+    return y, centre
+
+
+def plot_conformal_forecast(summary, pdf_pages, bayesian=None):
+    """Compare move intervals on a common scale, never the Bayesian up-probability intervals."""
+    subtitle = (f"LightGBM quantiles + exponentially weighted CQR   |   {summary['inputs_file']}   |   "
+                f"{len(summary['trained'])} horizons trained, {len(summary['reused'])} reused   |   "
+                f"python conformal-OGN.py {summary['symbol']}")
+    figure, axes = _range_page(summary, 'Conformal', subtitle, [bayesian] if bayesian else [])
+    reference = {m['key']: m['move'] for m in bayesian['models']} if bayesian else {}
+    teal, blue, ink = RANGE_COLOURS['Conformal'], RANGE_COLOURS['Bayesian'], '#1f3864'
     offset = 0.18 if reference else 0
     for i, model in enumerate(summary['models']):
         key, move = model['key'], model['move']
         other = reference.get(key)
-        y, centre = 2.5 - i, 0.7 - 0.21 * i
-        if i:
-            figure.add_artist(plt.Line2D([0.04, 0.96], [centre + 0.105] * 2, color='#d5dadd'))
-        title = {'A': 'A   |   Next close', 'B': 'B   |   Intraday',
-                 'W': f"Weekly   |   {_bayes_day(model['end'])}"}[key]
-        basis = 'From the next open' if key == 'B' else 'From the last close'
-        if key == 'W':
-            basis += '   |   same as A' if model['same_as'] else f"   |   {model['h']} sessions left"
-        figure.text(0.04, centre + 0.053, title, fontsize=23, fontweight='bold', color=ink)
-        figure.text(0.04, centre + 0.016, basis, fontsize=17, color='#454c50')
+        y, centre = _range_horizon(figure, i, model)
         if move:
             figure.text(0.04, centre - 0.03, f"Median move   {model['median']:+.2%}", fontsize=21,
                         fontweight='bold', color=teal)
             figure.text(0.04, centre - 0.069, f"{model['train']} fit rows   |   "
                         f"{model['calibration']} calibration scores", fontsize=15, color='#454c50')
             axes.plot(model['median'], y + offset, 'D', markersize=16, color=ink, markeredgecolor='white', zorder=4)
-        else:
-            _bayes_wrap(figure, 0.04, centre - 0.012, model['reason'], 48, fontsize=15, color='#b45309')
         ranges = [('Conformal', move, offset, teal)]
         if reference:
             ranges.append(('Bayesian', other, -offset, blue))
@@ -1885,6 +1901,96 @@ def conformal_analysis(ticker, pdf_pages, bayesian=None):
         print(f"  [conformal skipped] {error}")
         return
     plot_conformal_forecast(result['summary'], pdf_pages, bayesian['summary'] if bayesian else None)
+    return result
+
+
+def _midpoint_direction(band):
+    total = band[0] + band[1]
+    return 'up' if total > 0 else 'down' if total < 0 else 'flat'
+
+
+def plot_garch_forecast(summary, pdf_pages, bayesian=None, conformal=None):
+    """Show FHS, the two matching move bands, and their intersection, not a pooled forecast."""
+    peers = {name: card for name, card in (('Conformal', conformal), ('Bayesian', bayesian)) if card}
+    subtitle = (f"GJR-GARCH(1,1) + filtered historical simulation   |   {summary['paths']:,} multi-session paths"
+                f"   |   {len(summary['trained'])} filters trained, {len(summary['reused'])} reused"
+                f"   |   python garch-OGN.py {summary['symbol']}")
+    figure, axes = _range_page(summary, 'FHS-GARCH', subtitle, list(peers.values()))
+    purple = RANGE_COLOURS['FHS-GARCH']
+    shifts = {1: (0,), 2: (0.15, -0.15), 3: (0.30, 0.13, -0.04)}[1 + len(peers)]
+    for i, model in enumerate(summary['models']):
+        y, centre = _range_horizon(figure, i, model)
+        move = model['move']
+        if move:
+            figure.text(0.04, centre - 0.02, f"Median {model['median']:+.2%}   |   Volatility {model['sigma_pct']:.2f}%",
+                        fontsize=18, fontweight='bold', color=purple)
+            if model['key'] != 'B':
+                low, high = (summary['last_close'] * (1 + v) for v in move)
+                figure.text(0.04, centre - 0.05, f'Close range   {low:,.2f} to {high:,.2f}', fontsize=15)
+            figure.text(0.04, centre - 0.08, f"{model['residuals']:,} shocks   |   GJR gamma {model['gamma']:+.3f}",
+                        fontsize=15, color='#454c50')
+            axes.plot(model['median'], y + shifts[0], 'D', markersize=14, color='#1f3864',
+                      markeredgecolor='white', zorder=4)
+
+        ranges = {'FHS-GARCH': move}
+        for name, peer in peers.items():
+            ranges[name] = next((m['move'] for m in peer['models']
+                                 if m['key'] == model['key'] and m['end'] == model['end']), None)
+        for shift, (name, band) in zip(shifts, ranges.items()):
+            colour = RANGE_COLOURS[name]
+            text = 'unavailable'
+            if band:
+                width = band[1] - band[0]
+                axes.barh(y + shift, width, left=band[0], height=0.115, color=colour, alpha=0.85)
+                text = f'{band[0]:+.2%} to {band[1]:+.2%}   |   {_midpoint_direction(band)}'
+                if name != 'FHS-GARCH' and move and width > 0:
+                    text += f'   |   FHS {(move[1] - move[0]) / width:.2f}x'
+            figure.text(0.715, centre + 0.21 * shift, f'{name}   {text}', fontsize=15, color=colour,
+                        fontweight='bold', va='center')
+        if len(ranges) == 3:
+            overlap = '3-way overlap unavailable'
+            if all(ranges.values()):
+                low = max(band[0] for band in ranges.values())
+                high = min(band[1] for band in ranges.values())
+                if low <= high:
+                    overlap = f'3-way overlap   {low:+.2%} to {high:+.2%}'
+                    axes.hlines(y - 0.21, low, high, color='#1f3864', linewidth=5)
+                    axes.plot([low, high], [y - 0.21] * 2, '|', color='#1f3864', markersize=14)
+                else:
+                    overlap = 'No 3-way overlap'
+                directions = [_midpoint_direction(band) for band in ranges.values()]
+                counts = [f'{directions.count(d)} {d}' for d in ('up', 'down', 'flat') if d in directions]
+                figure.text(0.715, centre - 0.08, 'Midpoints: ' + ', '.join(counts),
+                            fontsize=15, va='center', color='#454c50')
+            figure.text(0.715, centre - 0.044, overlap, fontsize=16, fontweight='bold', color='#1f3864', va='center')
+    notes = [
+        'Gamma measures the extra variance response to a negative shock. The next move uses past standardized '
+        'shocks; weekly paths update volatility after every simulated session.',
+        'Volatility is the standard deviation of the log move over the stated horizon. The diamond is the median; '
+        'up, down or flat describes the unrounded midpoint of each move range.',
+    ]
+    if peers:
+        notes.append('FHS width multiples are relative to each other model. The overlap is only the intersection '
+                     'of three ranges, not a new 90% interval. Neither overlap nor midpoint agreement is a trade signal.')
+    for i, text in enumerate(notes):
+        figure.text(0.04, 0.098 - i * 0.031, text, fontsize=14, color='#454c50')
+    _save_report_page(figure, pdf_pages)
+
+
+def garch_analysis(ticker, pdf_pages, bayesian=None, conformal=None):
+    try:
+        garch = importlib.import_module('garch-OGN')
+    except (ImportError, OSError) as error:
+        print(f"  [garch skipped] {error}. Install the dependencies from requirements.txt.")
+        return
+    source = bayesian or conformal
+    try:
+        result = garch.train_and_forecast(ticker, card=False, bundle=source['bundle'] if source else None)
+    except (garch.bayes.UserError, OSError) as error:
+        print(f"  [garch skipped] {error}")
+        return
+    plot_garch_forecast(result['summary'], pdf_pages, bayesian['summary'] if bayesian else None,
+                        conformal['summary'] if conformal else None)
 
 
 # ---------------------------------------------------------------------------
@@ -3027,8 +3133,8 @@ def FnOAnalysis(scrip_list=None, single_scrip=None, pdf_path=None,
 
             # ── Next-session forecasts share one data snapshot, never a historical report window ──
             if single_scrip:
-                bayesian = None
-                for name in ('bayesian', 'conformal'):
+                bayesian = conformal = None
+                for name in ('bayesian', 'conformal', 'garch'):
                     if name not in REPORT_SECTIONS:
                         continue
                     if price_data.index[-1] < OHLCdf['Date'].max():
@@ -3038,8 +3144,10 @@ def FnOAnalysis(scrip_list=None, single_scrip=None, pdf_path=None,
                     try:
                         if name == 'bayesian':
                             bayesian = bayesian_analysis(Scrip, pdf_pages=pdf_pages)
+                        elif name == 'conformal':
+                            conformal = conformal_analysis(Scrip, pdf_pages=pdf_pages, bayesian=bayesian)
                         else:
-                            conformal_analysis(Scrip, pdf_pages=pdf_pages, bayesian=bayesian)
+                            garch_analysis(Scrip, pdf_pages=pdf_pages, bayesian=bayesian, conformal=conformal)
                     except (ValueError, KeyError) as e:
                         print(f"  [{name} skipped] {e}")
 
@@ -5202,7 +5310,7 @@ def main():
     Usage:
         python Option-OGN.py                          # PDF, all FnO
         python Option-OGN.py WTI                      # full analysis, one symbol
-        python Option-OGN.py NIFTY                    # ... pages 2-3: Bayesian and conformal forecasts (NSE index/stock)
+        python Option-OGN.py NIFTY                    # ... pages 2-4: Bayesian, conformal, FHS-GARCH (NSE index/stock)
         python Option-OGN.py WTI 250d                 # one symbol, last 250 trading days
         python Option-OGN.py WTI 350d-25d             # ... 350 back to 25 back (latest 25 excluded)
         python Option-OGN.py WTI Jan2026              # ... January 2026 (also Jan2026-Mar2026)
