@@ -1971,6 +1971,12 @@ CARD_NOTES = (
     "Research estimates, not investment advice.")
 
 
+def stale_session(bundle: Bundle, today=None) -> Optional[str]:
+    today = np.datetime64(datetime.date.today() if today is None else today, 'D')
+    expected = np.busday_offset(today, -1, roll='forward', holidays=bundle.calendar.holidays)
+    return day_text(expected) if bundle.prices.dates[-1] < expected else None
+
+
 def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[str],
                      provisional: Dict[str, str], today=None, history: int = 60) -> dict:
     """Everything the forecast card shows, as plain data: print_card prints it, Option-OGN.py draws it.
@@ -1981,8 +1987,6 @@ def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[s
     """
     t = bundle.n_hist
     last_day, last_close = bundle.prices.dates[-1], float(bundle.prices.close[-1])
-    today = np.datetime64(datetime.date.today() if today is None else today, 'D')
-    expected = np.busday_offset(today, -1, roll='forward', holidays=bundle.calendar.holidays)
     if 'W' not in forecast and int(bundle.left[t]) == 1:
         forecast = {**forecast, 'W': {**forecast['A'], 'h': 1}}
     week_model = forecast.get('W', {}).get('model')
@@ -2046,7 +2050,7 @@ def forecast_summary(bundle: Bundle, engine: Engine, forecast: dict, due: List[s
     adjusted = bundle.prices.adj_close * (last_close / bundle.prices.adj_close[-1])
     return {'symbol': bundle.symbol, 'kind': bundle.kind, 'session': day_text(bundle.sessions[t]),
             'last_day': day_text(last_day), 'last_close': last_close, 'inputs_file': bundle.inputs_path.name,
-            'stale': day_text(expected) if last_day < expected else None, 'due': list(due),
+            'stale': stale_session(bundle, today), 'due': list(due),
             'provisional': dict(provisional), 'inputs': inputs, 'models': models, 'particles': N_PARTICLES,
             'credible': CREDIBLE, 'long_lower': LONG_LOWER, 'short_upper': SHORT_UPPER, 'max_width': MAX_WIDTH,
             'notes': CARD_NOTES, 'history': {'dates': [day_text(day) for day in bundle.prices.dates[recent]],
@@ -2124,10 +2128,15 @@ def log_forecast(bundle: Bundle, forecast: dict, fp: str, provisional: Dict[str,
                      'base_rate': round(item['base'], 6), 'sessions_left': item.get('h', ''),
                      'inputs_file': bundle.inputs_path.name, 'fingerprint': fp[:16],
                      'provisional': ' '.join(provisional)})
+    write_forecast_log(path, bundle.symbol, session, rows)
+
+
+def write_forecast_log(path: Path, symbol: str, session: str, rows: List[dict]):
+    """Replace only this ticker's forecasts for these models and this session."""
     table = pd.DataFrame(rows).astype(str)
     if path.exists():
         old = pd.read_csv(path, dtype=str, keep_default_na=False)
-        replaced = (old['ticker'].eq(bundle.symbol) & old['session'].eq(session)
+        replaced = (old['ticker'].eq(symbol) & old['session'].eq(session)
                     & old['model'].isin(table['model']))
         table = pd.concat([old[~replaced], table], ignore_index=True)
     write_atomic(path, lambda target: table.to_csv(target, index=False))
@@ -2718,14 +2727,8 @@ def write_pdf(path: Path, bundle: Bundle, frame: pd.DataFrame, records: dict, en
         plt.close(figure)
 
 
-def run_backtest(ticker: str, start, end, holdout: bool = False, workers=None, pdf: bool = True) -> dict:
-    """Module 2: walk-forward over a date range; never reads or writes the saved state."""
-    began = time.time()
-    store = Store()
-    bundle = build_bundle(store, ticker)
-    for note in bundle.notes:
-        say(f"  Candidate skipped: {note}")
-    data = bundle.engine_data()
+def backtest_window(bundle: Bundle, start, end, holdout: bool) -> Tuple[int, int, bool, List[str]]:
+    """Inclusive session bounds, holdout flag and warnings shared by both walk-forwards."""
     dates = bundle.prices.dates
     start, end = np.datetime64(start, 'D'), np.datetime64(end, 'D')
     notes = []
@@ -2752,6 +2755,19 @@ def run_backtest(ticker: str, start, end, holdout: bool = False, workers=None, p
                         f"Add --holdout to test them anyway.")
     if touches:
         notes.append(f"includes the holdout months after {day_text(holdout_from)} (--holdout)")
+    return lo, hi, touches, notes
+
+
+def run_backtest(ticker: str, start, end, holdout: bool = False, workers=None, pdf: bool = True) -> dict:
+    """Module 2: walk-forward over a date range; never reads or writes the saved state."""
+    began = time.time()
+    store = Store()
+    bundle = build_bundle(store, ticker)
+    for note in bundle.notes:
+        say(f"  Candidate skipped: {note}")
+    data = bundle.engine_data()
+    dates = bundle.prices.dates
+    lo, hi, touches, notes = backtest_window(bundle, start, end, holdout)
     t_start = last_schedule_index(data.schedule, lo)
     probe = Engine(data)
     first_rows = len(probe.window('A', t_start - 1, int(data.C[t_start]))[0])

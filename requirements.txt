@@ -7,6 +7,7 @@ xlrd>=2.0.1
 statsmodels              # OLS, cointegration, Granger causality
 scipy
 scikit-learn             # mutual information (k-NN estimator) for COMP
+lightgbm>=4.0            # quantile trees for the conformal forecast
 dtaidistance             # dynamic time warping for COMP
 vollib>=1.0.11
 

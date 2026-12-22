@@ -17,11 +17,13 @@ python Option-OGN.py WTI 250d               # PDF, latest 250 trading days
 python Option-OGN.py List "<file>.parquet" 20 # PDF, latest 20 rows of any Parquet file
 python diagnose_store.py --deep 10 --timing # read-only health/cost report
 python bayesian-OGN.py NIFTY                # Bayesian next-day/weekly odds
+python conformal-OGN.py NIFTY               # LightGBM median moves and 90% prediction ranges
 ```
 
 Bayesian forecasts: [daily routine](#daily-routine), [decision matrix](#decision-matrix),
-[forecast page](#forecast-page-in-the-option-ogn-report) (page 2 of `python Option-OGN.py NIFTY`) and
-[maintenance and tuning](#maintenance-and-tuning).
+[forecast page](#forecast-page-in-the-option-ogn-report) and [maintenance and tuning](#maintenance-and-tuning).
+`python Option-OGN.py NIFTY` shows the Bayesian forecast on page 2 and the
+[conformal comparison](#conformal-forecasts) on page 3.
 
 **Before downloading:** `MarketData_Parquet` must exist under
 `C:\OGN-OneDrive\OneDrive\Github projects\OGN`. Missing store: exit code 1, no creation/download.
@@ -53,7 +55,8 @@ online-only files; JSON and `--timing` rewrite copies go to the temp folder.
 | [diagnose_store.py](diagnose_store.py) | Read-only store diagnostics. |
 | [models.py](models.py) | Estimator dispatch: `get_estimator(price_data, window, clean)`. |
 | [bayesian-OGN.py](bayesian-OGN.py) | [Bayesian](#bayesian-forecasts) next-day/weekly up-odds, move ranges and walk-forward backtests. |
-| [bayesian_inputs.csv](bayesian_inputs.csv) | Inputs of `bayesian-OGN.py`; switch each on or off with `Enabled`. |
+| [conformal-OGN.py](conformal-OGN.py) | [Conformal](#conformal-forecasts) next-day/weekly move ranges and walk-forward backtests. |
+| [bayesian_inputs.csv](bayesian_inputs.csv) | Inputs shared by both forecasters; switch each on or off with `Enabled`. |
 
 ## Analysis CLI
 
@@ -110,8 +113,8 @@ live overlays do not add it; a snapshot with no outliers still counts when refer
 PDF metadata also records this provenance as `Keywords: live_data`.
 The console prints each saved PDF's full path, including custom relative names.
 
-Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report) -> candlesticks
--> swing structure -> pivots -> formations -> max pain & PCR
+Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report)
+-> [conformal forecast](#conformal-forecasts) -> candlesticks -> swing structure -> pivots -> formations -> max pain & PCR
 -> trendlines -> volatility -> guide -> option IV by
 expiry -> optional comparison -> one Schiller page, once per PDF: US Shiller and Indian NIFTY
 valuations side by side ([US](#us-schiller-valuation) blue, [India](#india-schiller--nifty) green).
@@ -121,7 +124,7 @@ skip it; uncomment it to append it once per PDF.
 Macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
 
 In [Option-OGN.py](Option-OGN.py), comment `REPORT_SECTIONS` entries to disable sections:
-`technical`, `bayesian`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
+`technical`, `bayesian`, `conformal`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
 `volatility`, `volatility_guide`, `option_overlay`, `comparison`,
 `japan_macro`, `schiller`. `VOLATILITY_PANELS` controls individual panels.
 Unavailable sections print a reason without removing other pages.
@@ -199,7 +202,7 @@ no latest volume: omit volume row. Trendlines use scipy pivots and numpy regress
 
 ### Swing-Trading Pages
 
-Four pages follow the technical page (and the Bayesian forecast page, when shown). Each shows the last six calendar months (`SWING_WINDOW_MONTHS = 6`)
+Four pages follow the technical and forecast pages, when shown. Each shows the last six calendar months (`SWING_WINDOW_MONTHS = 6`)
 or a single-symbol window, is computed on all history up to the range end (nothing after it) and ends
 with a *How to read this page* block: what is drawn, how to read it, and the current numbers.
 
@@ -848,18 +851,18 @@ Each trading day, between GIFT Nifty's 2:45 AM close and the 9:15 AM IST open:
 ```powershell
 cd C:\Personal\OGN                # the scripts folder
 python "OGN v2.0-download.py"     # 1. bring MarketData_Parquet up to date
-python Option-OGN.py NIFTY        # 2. PDF report; page 2 is NIFTY's forecast (add --live for live option IV)
+python Option-OGN.py NIFTY        # 2. PDF: Bayesian page 2, conformal page 3 (add --live for live option IV)
 python Option-OGN.py RELIANCE     # 3. optional: one report per extra ticker
 ```
 
-Step 2 updates the ticker's models and logs its forecast exactly as `python bayesian-OGN.py NIFTY` does,
-then draws the card as [page 2](#forecast-page-in-the-option-ogn-report). A ticker's first report builds
-its models, and reading its option chain for the first time can take a few minutes. The standalone
-command still prints the same card as text, e.g. for troubleshooting; running both is harmless (the
-second adds 0 sessions).
+Step 2 updates both models on one data snapshot and logs their forecasts just like the standalone
+commands. The first report trains both automatically; reading the option chain for the first time can
+take a few minutes. Running either standalone command again prints its card without retraining on
+unchanged data.
 
 Nothing is copied or edited day to day. An evening run gives a preview, but inputs marked `*` can still
-change, so rerun both commands in the morning. Each forecast is also logged in `Bayesian\forecasts.csv`.
+change, so rerun both commands in the morning. The logs are `Bayesian\forecasts.csv` and
+`Conformal\forecasts.csv` under `MarketData_Parquet`.
 
 ### Decision matrix
 
@@ -991,7 +994,8 @@ python bayesian-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the lat
   sessions is scored with W6 but trains nothing. On a block's last session the block-end close is the
   next close, A's question: A answers it, so there is no W1 to give a second, conflicting answer.
 - **Clouds:** each model has a direction posterior (Bayesian logistic regression) and a move
-  posterior (Student-t regression on volatility-scaled moves), each 2,000 weighted particles
+  posterior (Bayesian linear regression with Student-t errors on volatility-scaled moves).
+  Both use zero-centred Gaussian coefficient priors and 2,000 weighted particles each
   (Sequential Monte Carlo), plus a base rate as benchmark.
 - **Incremental training:** a run adds only the sessions resolved since the last run. Older evidence
   decays with a half-life of 375 sessions (A, B) or 750 (weekly). Results equal a full recompute.
@@ -1104,10 +1108,49 @@ python bayesian-tune.py NIFTY --holdout-check         # once, with the search's 
   `..._inputs.csv`: the inputs file with the chosen `Enabled` and `Horizon`. Recommended settings are
   printed as lines for the settings block; apply them by hand after `--holdout-check`.
 
+## Conformal Forecasts
+
+[conformal-OGN.py](conformal-OGN.py) fits LightGBM quantile trees to capture nonlinear effects and
+asymmetric tails. It uses the same [inputs](#inputs-csv), pre-open cutoffs and A, B and weekly targets
+as the Bayesian model, but no Bayesian estimates or saved particles. Install the updated dependencies
+once with `pip install -r requirements.txt`.
+
+```powershell
+python conformal-OGN.py NIFTY                                     # train/update and print the forecast
+python conformal-OGN.py RELIANCE --rebuild                        # refit trees and refresh the option cache
+python conformal-OGN.py NIFTY --test 01012024-31122024            # walk-forward backtest, PDF + CSV
+python conformal-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the latest 6 months
+```
+
+**Page 3** compares the two **move ranges**, not the credible interval for up-odds. The diamond
+marks the conformal model's median move. Width is conformal width divided by Bayesian width
+(`1.2x` means 20% wider); the midpoint gap is conformal minus Bayesian in percentage points.
+A and Weekly also show closing-price ranges. B is relative to the still-unknown open. With one
+session left, Weekly repeats A. The same [report eligibility rules](#forecast-page-in-the-option-ogn-report)
+apply to both pages; disabling `bayesian` leaves a standalone conformal page.
+
+- **First run:** the report or standalone forecast fits each eligible horizon and saves the trees
+  and scores in `MarketData_Parquet\Conformal\Models\<TICKER>.json`. Subsequent runs reuse the trees,
+  add newly resolved calibration errors and refresh affected fits or scores after data revisions.
+  Reruns replace that session's log rows. Only the option-input cache is shared with Bayesian.
+- **Calibration:** at each scheduled refit (monthly by default), the oldest 75% of usable observations
+  in the rolling window train the 5th, 50th and 95th percentiles of volatility-scaled moves. The
+  newest 25% are held out. Training outcomes must resolve before calibration begins. Each horizon
+  needs at least 60 fit and 20 calibration rows; otherwise its range is unavailable.
+  Conformalized quantile regression (CQR) widens the outer quantiles using misses resolved **before**
+  the forecast session, with a half-life of 30 daily or 12 same-horizon weekly observations.
+  **90% is a coverage target, not a guarantee** for dependent market returns.
+- **Backtest:** `--test` leaves live models and logs alone. The timestamped
+  `charts\<TICKER>_Conformal_<DDMMYYYY-DDMMYYYY>_<time>.pdf` shows realized moves, misses,
+  coverage, mean width and median forecast error. The matching CSV uses log returns for `move`,
+  `move_low`, `move_median` and `move_high`. Match on `date` and `model` against a Bayesian run
+  over the same dates. Compare only resolved rows with both bands; use `block_start` for weekly
+  scores so a week is counted once.
+
 ## Regression Checks
 
 ```powershell
-python -m unittest test_option_overlay test_comparison test_japan_macro test_valuation_macro test_market_data test_technical_chart test_report_pages test_bayesian_OGN -v
+python -m unittest test_option_overlay test_comparison test_japan_macro test_valuation_macro test_market_data test_technical_chart test_report_pages test_bayesian_OGN test_conformal_OGN -v
 ```
 
 statsmodels/scikit-learn/dtaidistance: comparisons; scipy: fits/pivots; vollib>=1.0.11: IV;

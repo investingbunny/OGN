@@ -784,7 +784,7 @@ class MaxPainPageTests(unittest.TestCase):
 
 
 class BayesianPageTests(unittest.TestCase):
-    """Page 2: bayesian-OGN.py's forecast card, drawn, on test_bayesian_OGN's synthetic store."""
+    """Forecast pages 2 and 3 on test_bayesian_OGN's synthetic store."""
 
     @classmethod
     def setUpClass(cls):
@@ -792,6 +792,7 @@ class BayesianPageTests(unittest.TestCase):
         matplotlib.use('Agg')
         import test_bayesian_OGN
         cls.fixtures = test_bayesian_OGN
+        cls.conformal = importlib.import_module('conformal-OGN')
         spec = importlib.util.spec_from_file_location(
             'ogn_bayesian_page_test', Path(__file__).with_name('Option-OGN.py'))
         cls.module = importlib.util.module_from_spec(spec)
@@ -804,21 +805,23 @@ class BayesianPageTests(unittest.TestCase):
         self.data_root = self.root / 'MarketData_Parquet'
         self.fixtures.build_store(self.data_root, n=480)
 
-    def report(self, symbol='NIFTY', batch=False, **options):
-        """(pages in order, texts of each saved page, console) of a technical + Bayesian + candlestick report."""
+    def report(self, symbol='NIFTY', batch=False, forecasts=('bayesian', 'conformal'), **options):
+        """(pages in order, texts of each saved page, console) of a technical + forecasts + candlestick report."""
         frame = pd.read_parquet(self.data_root / 'Indices' / 'Processed' / 'NIFTY.parquet')
         frame = frame.assign(Date=pd.to_datetime(frame['Date']), Volume=1000.0)
         order, saved, save = [], [], self.module._save_report_page
+        sections = [name for name in self.module.REPORT_SECTIONS if name in ('technical', *forecasts, 'candlesticks')]
 
         def record(figure, pdf_pages, live_data=False):
-            order.append('bayesian')
             saved.append(' '.join(text.get_text() for text in figure.texts))
+            order.append('conformal' if 'Conformal Forecast' in saved[-1] else 'bayesian')
             save(figure, pdf_pages, live_data)
 
         with self.fixtures.store_root(self.root), \
                 patch.object(self.module, '_bayesian_module', return_value=self.fixtures.bayes), \
+                patch.object(self.conformal, 'bayes', self.fixtures.bayes), \
                 patch.object(self.module, 'CHARTS_DIR', self.root / 'charts'), \
-                patch.object(self.module, 'REPORT_SECTIONS', ['technical', 'bayesian', 'candlesticks']), \
+                patch.object(self.module, 'REPORT_SECTIONS', sections), \
                 patch.object(self.module, 'load_analysis_frame', return_value=(frame, 'test')), \
                 patch.object(self.module, 'plot_chart', side_effect=lambda *a, **k: order.append('technical')), \
                 patch.object(self.module, 'candlestick_analysis',
@@ -831,7 +834,7 @@ class BayesianPageTests(unittest.TestCase):
 
     def test_page_two_is_the_forecast_and_a_ticker_s_first_report_trains_it(self):
         order, saved, output = self.report()
-        self.assertEqual(order, ['technical', 'bayesian', 'candlesticks'])
+        self.assertEqual(order, ['technical', 'bayesian', 'conformal', 'candlesticks'])
         self.assertIn('Recomputing from the last scheduled retrain (2021-11-01): no saved state yet.', output)
         self.assertIn('[bayesian] forecast for 2021-11-18: A ', output)
         self.assertTrue((self.data_root / 'Bayesian' / 'Models' / 'NIFTY.npz').exists())
@@ -842,23 +845,45 @@ class BayesianPageTests(unittest.TestCase):
         self.assertIn('first run: built from the 2021-11-01 retrain', page)
         for row in logged.itertuples():
             self.assertIn(f'{float(row.p_up):.1%}', page)
+            self.assertIn(f"Bayesian   {float(row.move_low_pct):+.2f}% to {float(row.move_high_pct):+.2f}%", saved[1])
+        self.assertIn('NIFTY   Conformal Forecast   |   for Thu 18 Nov 2021', saved[1])
+        self.assertIn('same as A', saved[1])
+        self.assertIn('x   |   Midpoint gap', saved[1])
+        self.assertTrue((self.data_root / 'Conformal' / 'Models' / 'NIFTY.json').exists())
+        conformal = pd.read_csv(self.data_root / 'Conformal' / 'forecasts.csv')
+        self.assertEqual(list(conformal.model), ['A', 'B'])
+        for row in conformal.itertuples():
+            self.assertIn(f"Median move   {row.move_median_pct:+.2f}%", saved[1])
+            self.assertIn(f"Conformal   {row.move_low_pct:+.2f}% to {row.move_high_pct:+.2f}%", saved[1])
         self.assertEqual(len(list((self.root / 'charts').glob('NIFTY_Analysis_*.pdf'))), 1)
 
         order, saved, output = self.report()   # Like a second python bayesian-OGN.py NIFTY: nothing new to learn
         self.assertNotIn('Recomputing', output)
         self.assertIn('NIFTY: 0 session(s) added', output)
         self.assertIn('saved models plus 0 sessions', saved[0])
+        self.assertIn('0 horizons trained', saved[1])
+
+    def test_conformal_can_run_without_updating_bayesian_models(self):
+        with patch.object(self.fixtures.bayes, 'train_and_forecast', side_effect=AssertionError('Bayesian fit')):
+            order, saved, _ = self.report(forecasts=('conformal',))
+        self.assertEqual(order, ['technical', 'conformal', 'candlesticks'])
+        self.assertIn('Median move', saved[0])
+        self.assertNotIn('Midpoint gap', saved[0])
+        self.assertFalse((self.data_root / 'Bayesian' / 'Models').exists())
 
     def test_other_series_earlier_windows_and_batch_runs_skip_the_page(self):
         order, saved, output = self.report('SPX')
         self.assertIn("[bayesian skipped] Unknown ticker 'SPX'", output)
+        self.assertIn("[conformal skipped] Unknown ticker 'SPX'", output)
         order, saved, output = self.report(days='100d-5d')
         self.assertIn('[bayesian] Skipped: the window ends', output)
+        self.assertIn('[conformal] Skipped: the window ends', output)
         order, saved, output = self.report(batch=True)
         self.assertNotIn('bayesian', output)
         self.assertEqual(order, ['technical', 'candlesticks'])
         self.assertEqual(saved, [])
         self.assertFalse((self.data_root / 'Bayesian').exists())
+        self.assertFalse((self.data_root / 'Conformal').exists())
 
     def test_page_draws_the_card_numbers_without_overlaps(self):
         with self.fixtures.store_root(self.root):
