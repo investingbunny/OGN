@@ -23,9 +23,9 @@ python garch-OGN.py NIFTY                   # GJR-GARCH volatility and empirical
 
 Bayesian forecasts: [daily routine](#daily-routine), [decision matrix](#decision-matrix),
 [forecast page](#forecast-page-in-the-option-ogn-report) and [maintenance and tuning](#maintenance-and-tuning).
-`python Option-OGN.py NIFTY` shows the Bayesian forecast on page 2, the
-[conformal comparison](#conformal-forecasts) on page 3 and the
-[FHS-GARCH three-way comparison](#fhs-garch-forecasts) on page 4.
+`python Option-OGN.py NIFTY` opens the forecasts with a [hybrid decision map](#hybrid-decision-map)
+on page 2, followed by Bayesian direction on page 3, [conformal ranges](#conformal-forecasts)
+on page 4 and [FHS-GARCH risk](#fhs-garch-forecasts) on page 5.
 
 **Before downloading:** `MarketData_Parquet` must exist under
 `C:\OGN-OneDrive\OneDrive\Github projects\OGN`. Missing store: exit code 1, no creation/download.
@@ -116,7 +116,8 @@ live overlays do not add it; a snapshot with no outliers still counts when refer
 PDF metadata also records this provenance as `Keywords: live_data`.
 The console prints each saved PDF's full path, including custom relative names.
 
-Page order: technical/audit -> [Bayesian forecast](#forecast-page-in-the-option-ogn-report)
+Page order: technical/audit -> [hybrid decision map](#hybrid-decision-map)
+-> [Bayesian forecast](#forecast-page-in-the-option-ogn-report)
 -> [conformal forecast](#conformal-forecasts) -> [FHS-GARCH](#fhs-garch-forecasts)
 -> candlesticks -> swing structure -> pivots -> formations -> max pain & PCR
 -> trendlines -> volatility -> guide -> option IV by
@@ -128,7 +129,7 @@ skip it; uncomment it to append it once per PDF.
 Macro panels show five years of cached data, source/definition/frequency/units/latest date and gaps.
 
 In [Option-OGN.py](Option-OGN.py), comment `REPORT_SECTIONS` entries to disable sections:
-`technical`, `bayesian`, `conformal`, `garch`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
+`technical`, `hybrid`, `bayesian`, `conformal`, `garch`, `candlesticks`, `swing_structure`, `pivots`, `formations`, `max_pain`, `trendlines`,
 `volatility`, `volatility_guide`, `option_overlay`, `comparison`,
 `japan_macro`, `schiller`. `VOLATILITY_PANELS` controls individual panels.
 Unavailable sections print a reason without removing other pages.
@@ -855,7 +856,7 @@ Each trading day, between GIFT Nifty's 2:45 AM close and the 9:15 AM IST open:
 ```powershell
 cd C:\Personal\OGN                # the scripts folder
 python "OGN v2.0-download.py"     # 1. bring MarketData_Parquet up to date
-python Option-OGN.py NIFTY        # 2. PDF: Bayesian, conformal and FHS-GARCH on pages 2-4
+python Option-OGN.py NIFTY        # 2. PDF: decision map on page 2, three model details on pages 3-5
 python Option-OGN.py RELIANCE     # 3. optional: one report per extra ticker
 ```
 
@@ -868,9 +869,26 @@ Nothing is copied or edited day to day. An evening run gives a preview, but inpu
 change, so rerun both commands in the morning. The logs are `Bayesian\forecasts.csv`,
 `Conformal\forecasts.csv` and `GARCH\forecasts.csv` under `MarketData_Parquet`.
 
+### Hybrid decision map
+
+**Page 2** reads the three forecasts from the same run. It is a decision rule, not a fourth fit,
+a blended probability or a new 90% interval. Read each horizon separately: **A** includes the
+opening gap, **B** starts at the next open, and **Weekly** ends at expiry or the week's last session.
+With one session left, Weekly shares A's row. The week is not a fixed five-day forecast.
+
+| Read from left to right | What it decides |
+|---|---|
+| Bayesian probability and blue whisker | The dot is the chance of an up close. The 90% credible interval must pass the existing `GREEN` or `RED` rule below. A `GRAY` result means **No edge**, even if all three range midpoints agree. |
+| Conformal median (teal diamond) | A positive median confirms `GREEN` (**Up bias**); a negative one confirms `RED` (**Down bias**). An opposing sign means **Conflict**. A zero median means **No edge**. |
+| FHS-GARCH range (purple) | The risk reference, not a direction vote. `CQR width 1.30x` means the conformal band is 30% wider. The pale outer span runs from the lowest lower bound to the highest upper bound across all three models. It has no coverage guarantee. |
+
+An unavailable range makes that row **Incomplete**. A historical or provisional banner means
+refresh the data before using the reading. Disable `hybrid` to keep just the detail pages.
+Disabling an engine skips the map rather than training that engine behind the scenes.
+
 ### Decision matrix
 
-| The card (or page 2) shows | Meaning | Decision |
+| The Bayesian card (or page 3) shows | Meaning | Decision |
 |---|---|---|
 | `Warning: the store's last session (…) is older than …` | The data store is behind | Run the downloader, then the forecast again |
 | Inputs marked `*`, `Provisional: may change before the 9:15 AM open` | A source hadn't posted (US session, GIFT Nifty, a late NSE file) | Rerun both commands nearer 9:15; if still `*`, treat the card as preliminary |
@@ -889,7 +907,7 @@ The 90% move range is the likely size of the move, e.g. for stops and targets.
 
 ### Forecast page in the Option-OGN report
 
-`python Option-OGN.py <TICKER>` (with or without `--live`) draws the card after the technical page:
+`python Option-OGN.py <TICKER>` (with or without `--live`) draws the Bayesian card after the decision map:
 
 - **Header:** forecast session, last close, how the models were updated (first run, recomputed and why,
   or saved models plus new sessions) and the card's warnings in red.
@@ -950,7 +968,7 @@ sooner after adding inputs to the CSV or when forecasts stay poor for months. Se
    ```
 6. Run `python bayesian-OGN.py NIFTY` (or `python Option-OGN.py NIFTY`). It prints `Recomputing from the
    last scheduled retrain (…)` once (expected), and after step 5 the card reads
-   `Inputs: bayesian_inputs_NIFTY.csv.` (page 2's subtitle: `inputs bayesian_inputs_NIFTY.csv`). Other
+   `Inputs: bayesian_inputs_NIFTY.csv.` (page 3's subtitle: `inputs bayesian_inputs_NIFTY.csv`). Other
    tickers rebuild on their next run if step 4 changed a setting.
 
 **B. Other tickers, after A:** tune inputs only, so the shared settings stay NIFTY's:
@@ -1126,7 +1144,7 @@ python conformal-OGN.py NIFTY --test 01012024-31122024            # walk-forward
 python conformal-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the latest 6 months
 ```
 
-**Page 3** compares the two **move ranges**, not the credible interval for up-odds. The diamond
+**Page 4** compares the two **move ranges**, not the credible interval for up-odds. The diamond
 marks the conformal model's median move. Width is conformal width divided by Bayesian width
 (`1.2x` means 20% wider); the midpoint gap is conformal minus Bayesian in percentage points.
 A and Weekly also show closing-price ranges. B is relative to the still-unknown open. With one
@@ -1165,13 +1183,13 @@ python garch-OGN.py NIFTY --test 01012024-31122024            # walk-forward bac
 python garch-OGN.py NIFTY --test 01062026-30112026 --holdout  # allow the latest 6 months
 ```
 
-**Page 4** shows the three 90% move ranges for each horizon on a common scale. The diamond is the
+**Page 5** shows the three 90% move ranges for each horizon on a common scale. The diamond is the
 FHS median. `FHS 1.20x` beside a peer means the FHS band is 20% wider than that peer's. Up/down/flat
 is the sign of each band's unrounded midpoint, which can differ from its median. The narrow line is
 the intersection of all three ranges, from the largest lower bound to the smallest upper bound.
 Disjoint and unavailable bands are labelled separately. The overlap has **no 90% coverage claim**,
 and midpoint agreement isn't a trading signal. The page follows the same latest-session eligibility
-rules as page 2 and can run without the other two pages.
+rules as page 3 and can run without the other two engines.
 
 - **Inputs:** A uses split-adjusted close-to-close log returns; B uses open-to-close log returns.
   The standalone model needs no predictor CSV, SPX or GIFT. It uses the same stored prices,

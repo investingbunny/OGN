@@ -5,7 +5,7 @@ Bayesian up/down odds and move ranges for NSE tickers, from the OGN parquet stor
 Module 1, Train & Forecast:  python bayesian-OGN.py NIFTY
     Adds every newly resolved session to the ticker's saved particle clouds, then prints
     the forecast card for the next session. Option-OGN.py runs the same step
-    (train_and_forecast with card=False) and draws the card as its report's second page.
+    (train_and_forecast with card=False) and draws the card after the hybrid decision map.
 Module 2, Backtest:          python bayesian-OGN.py NIFTY --test 01012024-31122024
     Walk-forward test over a date range. It never reads or writes the saved state.
 

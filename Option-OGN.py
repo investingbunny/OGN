@@ -13,7 +13,7 @@ multi-panel technical analysis charts including:
   - Swing-trading pages: reversal candles (pandas-ta-classic), swing structure (swingtrend),
     confirmed pivots and ATR-normalized formations (scipy)
 
-Report pages: technical -> Bayesian forecast -> conformal forecast -> FHS-GARCH (next session;
+Report pages: technical -> hybrid decision map -> Bayesian -> conformal -> FHS-GARCH (next session;
 single-symbol reports on the latest day) -> candlesticks -> swing structure -> pivots -> formations
 -> max pain & PCR -> trendlines -> volatility -> volatility guide -> option IV
 (next 3 monthly expiries, plus the next 5 expiries when weekly contracts are listed)
@@ -69,7 +69,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.dates import date2num, AutoDateLocator, ConciseDateFormatter
-from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
+from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, NullFormatter
 import mplfinance as mpf
 import pandas as pd
 import numpy as np
@@ -197,6 +197,7 @@ LIVE_SNAPSHOTS_FOLDER = 'live_snapshots'
 # Comment out any line to drop that section from the generated report.
 REPORT_SECTIONS = [
     'technical',    # multi-panel indicator chart for the first symbol
+    'hybrid',           # decision map from all three forecasts below, without another model fit
     'bayesian',         # bayesian-OGN.py's forecast card as a page; single-symbol reports on the latest day
     'conformal',        # conformal-OGN.py's move ranges beside the Bayesian ranges when available
     'garch',            # garch-OGN.py's filtered historical simulation and three-way comparison
@@ -221,7 +222,7 @@ TREND_PROMINENCE_PCT = 0.02   # Pivot must clear 2% of the window's high-low ran
 TREND_RESISTANCE_COLOUR = '#ef5350'
 TREND_SUPPORT_COLOUR = '#26a69a'
 
-# ── Swing-trading pages (after the technical page) ────────────────────────
+# ── Swing-trading pages (after the forecasts) ────────────────────────────
 SWING_WINDOW_MONTHS = 6       # Calendar months shown, unless a single-symbol window overrides it
 CANDLE_PATTERNS = {           # pandas-ta-classic pattern name -> label
     'engulfing': 'Engulfing', 'hammer': 'Hammer', 'morningstar': 'Morning star',
@@ -245,7 +246,7 @@ FORMATION_FIT_ATR = 1.0       # ... and every triangle pivot lies within this ma
 # Whole calendar years shown by the indicator panels; Renko keeps its last 100 bricks.
 TECHNICAL_WINDOW_YEARS = 1
 
-# ── Bayesian forecast page (after the technical page) ─────────────────────
+# ── Forecast pages ───────────────────────────────────────────────────────
 BAYES_TAG_COLOURS = {'GREEN': '#1a7f37', 'RED': '#c62828', 'GRAY': '#6b7075'}
 BAYES_MODEL_COLOURS = {'A': '#4472c4', 'B': '#c88a04', 'W': '#7b2cbf'}
 RANGE_COLOURS = {'Bayesian': '#4472c4', 'Conformal': '#08766e', 'FHS-GARCH': '#773c96'}
@@ -1765,11 +1766,8 @@ def plot_bayesian_forecast(summary, pdf_pages):
     _save_report_page(figure, pdf_pages)
 
 
-def bayesian_analysis(ticker, pdf_pages):
-    """Update the ticker's models as `python bayesian-OGN.py TICKER` does, then draw its card as a page.
-
-    Return the result so the following pages can use the very same input snapshot.
-    """
+def bayesian_analysis(ticker, pdf_pages=None):
+    """Update once; defer drawing when the report needs the combined decision page first."""
     bayes = _bayesian_module()
     try:
         result = bayes.train_and_forecast(ticker, card=False)
@@ -1784,7 +1782,8 @@ def bayesian_analysis(ticker, pdf_pages):
                 f"[{model['low']:.1%}, {model['high']:.1%}] {model['tag']}" for model in summary['models']]
     provisional = f"; provisional: {', '.join(summary['provisional'])}" if summary['provisional'] else ''
     print(f"  [bayesian] forecast for {summary['session']}: {'; '.join(readings)}{provisional}")
-    plot_bayesian_forecast(summary, pdf_pages=pdf_pages)
+    if pdf_pages is not None:
+        plot_bayesian_forecast(summary, pdf_pages=pdf_pages)
     return result
 
 
@@ -1889,7 +1888,7 @@ def plot_conformal_forecast(summary, pdf_pages, bayesian=None):
     _save_report_page(figure, pdf_pages)
 
 
-def conformal_analysis(ticker, pdf_pages, bayesian=None):
+def conformal_analysis(ticker, pdf_pages=None, bayesian=None):
     try:
         conformal = importlib.import_module('conformal-OGN')
     except (ImportError, OSError) as error:
@@ -1900,7 +1899,8 @@ def conformal_analysis(ticker, pdf_pages, bayesian=None):
     except (conformal.bayes.UserError, conformal.lgb.basic.LightGBMError, OSError) as error:
         print(f"  [conformal skipped] {error}")
         return
-    plot_conformal_forecast(result['summary'], pdf_pages, bayesian['summary'] if bayesian else None)
+    if pdf_pages is not None:
+        plot_conformal_forecast(result['summary'], pdf_pages, bayesian['summary'] if bayesian else None)
     return result
 
 
@@ -1977,7 +1977,7 @@ def plot_garch_forecast(summary, pdf_pages, bayesian=None, conformal=None):
     _save_report_page(figure, pdf_pages)
 
 
-def garch_analysis(ticker, pdf_pages, bayesian=None, conformal=None):
+def garch_analysis(ticker, pdf_pages=None, bayesian=None, conformal=None):
     try:
         garch = importlib.import_module('garch-OGN')
     except (ImportError, OSError) as error:
@@ -1989,8 +1989,247 @@ def garch_analysis(ticker, pdf_pages, bayesian=None, conformal=None):
     except (garch.bayes.UserError, OSError) as error:
         print(f"  [garch skipped] {error}")
         return
-    plot_garch_forecast(result['summary'], pdf_pages, bayesian['summary'] if bayesian else None,
-                        conformal['summary'] if conformal else None)
+    if pdf_pages is not None:
+        plot_garch_forecast(result['summary'], pdf_pages, bayesian['summary'] if bayesian else None,
+                            conformal['summary'] if conformal else None)
+    return result
+
+
+def _hybrid_decision(odds, median, policy):
+    """Only the Bayesian tag can initiate a bias. CQR can confirm it; volatility never votes."""
+    if odds['tag'] == 'GRAY':
+        if odds['high'] - odds['low'] > policy['max_width']:
+            return 'No edge', 'Odds interval too wide'
+        if odds['low'] <= 0.5 <= odds['high']:
+            return 'No edge', 'Odds interval spans 50%'
+        if odds['high'] < 0.5:
+            return 'No edge', f"Upper bound must be < {policy['short_upper']:.0%}"
+        return 'No edge', f"Lower bound must be > {policy['long_lower']:.0%}"
+    if odds['tag'] not in ('GREEN', 'RED'):
+        raise ValueError(f"unknown Bayesian signal: {odds['tag']}")
+    if median == 0:
+        return 'No edge', 'Conformal median is flat'
+    if (odds['tag'] == 'GREEN') != (median > 0):
+        return 'Conflict', 'Odds and median disagree'
+    return ('Up bias' if median > 0 else 'Down bias'), 'Odds and median agree'
+
+
+def hybrid_rows(bayesian, conformal, garch):
+    """Match like-for-like questions. Outer endpoints are a descriptive span, not a fitted interval."""
+    for card in (conformal, garch):
+        if (any(card[field] != bayesian[field] for field in ('symbol', 'session', 'last_day', 'last_close'))
+                or card['coverage'] != bayesian['credible']):
+            raise ValueError('forecast snapshots or interval targets do not match')
+    rows = []
+    for odds in bayesian['models']:
+        if odds['same_as']:
+            continue
+        key = odds['key']
+        peers = [next((m for m in card['models'] if m['key'] == key and m['end'] == odds['end']
+                       and m['h'] == (odds['h'] or 1)), None) for card in (conformal, garch)]
+        if None in peers:
+            raise ValueError(f'forecast horizons do not match for {key}')
+        cqr, risk = peers
+        bands = {'Bayesian': odds['move'], 'Conformal': cqr['move'], 'GARCH': risk['move']}
+        missing = [name for name, band in bands.items() if band is None]
+        if missing:
+            call, reason = 'Incomplete', f"No {' / '.join(missing)} range"
+            span = None
+        else:
+            call, reason = _hybrid_decision(odds, cqr['median'], bayesian)
+            span = min(b[0] for b in bands.values()), max(b[1] for b in bands.values())
+        rows.append(dict(key=key, call=call, reason=reason, odds=odds, cqr=cqr, risk=risk, span=span))
+    return rows
+
+
+def _hybrid_headline(rows):
+    calls = {row['call'] for row in rows}
+    if 'Incomplete' in calls:
+        return 'Partial forecast'
+    if 'Conflict' in calls:
+        return 'Direction signals conflict'
+    if len(calls) > 1:
+        return 'Direction varies by horizon'
+    call = rows[0]['call']
+    return 'No confirmed direction' if call == 'No edge' else f'{call} across horizons'
+
+
+def plot_hybrid_forecast(bayesian, pdf_pages, conformal, garch):
+    """Read left to right: decision, posterior odds, move span and the GARCH risk reference."""
+    rows = hybrid_rows(bayesian, conformal, garch)
+    s = bayesian
+    week = next(m for m in s['models'] if m['key'] == 'W')
+    ink, muted, paper = '#102a3c', '#506779', '#f7f9fb'
+    blue, teal, plum = (RANGE_COLOURS[name] for name in ('Bayesian', 'Conformal', 'FHS-GARCH'))
+    colours = {'Up bias': '#066b51', 'Down bias': '#b5313e', 'Conflict': '#a55409',
+               'Incomplete': '#a55409', 'No edge': muted}
+    fig = plt.figure(figsize=(30, 17), facecolor=paper)
+
+    def text(x, y, label, size=15, colour=ink, bold=False, align='left', mono=False):
+        fig.text(x, y, label, fontsize=size, color=colour, va='center', ha=align,
+                 fontfamily='DejaVu Sans Mono' if mono else 'DejaVu Sans',
+                 fontweight='bold' if bold else 'normal')
+
+    def strip(bottom, height, colour):
+        fig.add_artist(matplotlib.patches.Rectangle((0, bottom), 1, height, transform=fig.transFigure,
+                                                   facecolor=colour, edgecolor='none', zorder=-2))
+
+    strip(0.835, 0.165, ink)
+    text(0.037, 0.957, f"{s['symbol']}   /   Hybrid Forecast", 19, '#97e5d9', True, mono=True)
+    text(0.035, 0.895, _hybrid_headline(rows), 41, 'white', True)
+    text(0.963, 0.949, f"{_bayes_day(s['session'], '%a %d %b %Y')}    /    Pre-open 09:15 IST",
+         18, 'white', True, 'right')
+    text(0.963, 0.891, f"Last close  {s['last_close']:,.2f}   /   {_bayes_day(s['last_day'])}",
+         17, '#c2d5df', align='right', mono=True)
+
+    alerts = []
+    if s['stale']:
+        alerts.append(f"Historical snapshot: update prices through {s['stale']} and rerun for a new forecast.")
+    if s['provisional']:
+        alerts.append('Provisional: ' + ', '.join(s['provisional']))
+    if s.get('run', {}).get('review'):
+        alerts.append('Review possible unadjusted splits.')
+    strip(0.779, 0.056, '#fff0d6' if alerts else '#e0f1ef')
+    status = (textwrap.shorten('   '.join(alerts), width=118) if alerts else
+              'A includes the opening gap. B starts at the next open. Weekly runs to the block end.')
+    text(0.037, 0.807, status, 15, '#93470d' if alerts else teal, True)
+    end = 'Expiry' if week['expiry'] else 'Week end'
+    horizon = 'Weekly = A' if week['same_as'] else f"{week['h']} sessions left"
+    text(0.963, 0.807, f"{end}  {_bayes_day(week['end'])}   /   {horizon}", 15, ink, True, 'right')
+
+    left, odds_x, map_x, risk_x = 0.037, 0.225, 0.427, 0.802
+    for x, label, colour in ((left, 'Horizon & decision', ink), (odds_x, 'Bayesian up probability', blue),
+                             (map_x, 'Move map', ink), (risk_x, f"FHS-GARCH   /   {s['credible']:.0%} risk range", plum)):
+        text(x, 0.735, label, 20, colour, True)
+    text(0.759, 0.735, 'Outer span across all three models', 15, muted, align='right')
+    bottom, top = 0.222, 0.694
+    step = (top - bottom) / len(rows)
+    dy = 0.255 * step
+    odds_ax = fig.add_axes((odds_x, bottom, 0.156, top - bottom))
+    move_ax = fig.add_axes((map_x, bottom, 0.332, top - bottom))
+    for ax in (odds_ax, move_ax):
+        ax.set(ylim=(0, len(rows)), yticks=[], facecolor='none')
+        ax.spines[:].set_visible(False)
+        ax.tick_params(axis='x', length=0, pad=6, labelsize=13, colors=muted)
+        ax.grid(False)
+    odds_ax.set_xlim(0, 1)
+    odds_ax.set_xticks([0, .25, .5, .75, 1], ['0%', '25%', '50%', '75%', '100%'])
+    bands = [m['move'] for row in rows for m in (row['odds'], row['cqr'], row['risk']) if m['move']]
+    limit = 1.1 * max([abs(v) for band in bands for v in band] + [0.005])
+    move_ax.set_xlim(-limit, limit)
+    ticks = MaxNLocator(nbins=6, symmetric=True).tick_values(-limit, limit)
+    move_ax.set_xticks(ticks[np.abs(ticks) <= limit])
+    move_ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:+.1%}' if v else '0%'))
+    for i, row in enumerate(rows):
+        key, call, odds, cqr, risk, span = (row[k] for k in ('key', 'call', 'odds', 'cqr', 'risk', 'span'))
+        y, centre = len(rows) - i - 0.5, top - step * (i + 0.5)
+        if i:
+            fig.add_artist(plt.Line2D([left, 0.963], [centre + step / 2] * 2, color='#ccd8e2'))
+        title = {'A': 'A  /  FROM LAST CLOSE' + (' + WEEKLY' if week['same_as'] else ''),
+                 'B': 'B  /  FROM NEXT OPEN', 'W': f"W  /  WEEKLY   {_bayes_day(week['end']).upper()}"}[key]
+        text(left, centre + dy, title, 16, ink, True, mono=True)
+        text(left, centre, call, 28, colours[call], True)
+        text(left, centre - dy, row['reason'], 16, muted)
+
+        # A short ruler per row keeps the reference lines out of the numeric labels.
+        for ax, origin in ((odds_ax, 0.5), (move_ax, 0)):
+            ax.vlines(ax.get_xticks(), y - 0.105, y + 0.105, color='#c4d1db', lw=1.2, zorder=0)
+            ax.vlines(origin, y - 0.16, y + 0.16, color=muted, lw=1.5, ls='--', zorder=1)
+        odds_ax.barh(y, s['long_lower'] - s['short_upper'], left=s['short_upper'],
+                     height=0.29, color='#e4eaf1', zorder=0)
+        text(odds_x, centre + dy, f"{odds['p']:.1%}", 24, blue, True)
+        text(odds_x + 0.156, centre + dy, f"{odds['low']:.1%} - {odds['high']:.1%}", 15, ink, align='right', mono=True)
+        odds_ax.hlines(y, 0, 1, color='#cedae6', lw=3)
+        odds_ax.hlines(y, odds['low'], odds['high'], color=blue, lw=7)
+        odds_ax.plot([odds['low'], odds['high']], [y, y], '|', color=blue, markersize=17, markeredgewidth=2)
+        odds_ax.plot(odds['p'], y, 'o', markersize=16, color=blue, markeredgecolor='white', markeredgewidth=2)
+        text(odds_x, centre - dy, f"{s['credible']:.0%} credible interval", 16, muted)
+
+        if span:
+            move_ax.hlines(y, *span, lw=30, color='#cedae6')
+            text(map_x, centre + dy, f'{span[0]:+.2%}', 16, muted, mono=True)
+            text(0.759, centre + dy, f'{span[1]:+.2%}', 16, muted, align='right', mono=True)
+            if key == 'B':
+                caption = 'Outer span relative to the next open'
+            else:
+                low, high = (s['last_close'] * (1 + v) for v in span)
+                caption = f'Outer close span   {low:,.2f} to {high:,.2f}'
+            text(0.593, centre - dy, caption, 15, muted, align='center')
+        else:
+            text(0.593, centre - dy, 'Outer span unavailable', 15, muted, align='center')
+        if risk['move']:
+            low, high = risk['move']
+            move_ax.hlines(y, low, high, color=plum, lw=11)
+            move_ax.plot([low, high], [y, y], '|', color=plum, markersize=19, markeredgewidth=2)
+            text(risk_x, centre + dy, f'{low:+.2%} to {high:+.2%}', 19, plum, True, mono=True)
+            reference = 'From the next open' if key == 'B' else (
+                f"{s['last_close'] * (1 + low):,.2f} to {s['last_close'] * (1 + high):,.2f}")
+            text(risk_x, centre, reference, 17, ink, True)
+            detail = f"Vol. {risk['sigma_pct']:.2f}%"
+            if cqr['move'] and high > low:
+                ratio = (cqr['move'][1] - cqr['move'][0]) / (high - low)
+                detail += f'   /   CQR width {ratio:.2f}x'
+            text(risk_x, centre - dy, detail, 15, muted)
+        else:
+            text(risk_x, centre, 'Risk unavailable', 16, muted)
+        if cqr['median'] is not None:
+            move_ax.plot(cqr['median'], y, 'D', markersize=15, color=teal, markeredgecolor='white',
+                         markeredgewidth=2, zorder=4)
+            text(0.593, centre + dy, f"CQR median  {cqr['median']:+.2%}", 16, teal, True, 'center')
+
+    strip(0, 0.155, '#e9eff4')
+    notes = [(left, blue, 'Bayesian   /   Direction',
+              f"The whole interval must be above {s['long_lower']:.0%} or below {s['short_upper']:.0%}.",
+              f"The width limit is {100 * s['max_width']:g} percentage points."),
+             (0.362, teal, 'Conformal (CQR)   /   Confirmation',
+              'The diamond marks the median move. Its sign can',
+              'confirm the Bayesian signal, but cannot create one.'),
+             (0.69, plum, 'GARCH   /   Risk',
+              'Purple is the risk reference, not a direction vote.',
+              'The pale outer span has no coverage guarantee.')]
+    for x, colour, title, first, second in notes:
+        text(x, 0.113, title, 17, colour, True)
+        text(x, 0.072, first, 16)
+        text(x, 0.045, second, 16)
+    _save_report_page(fig, pdf_pages)
+
+
+def _forecast_pages(ticker, pdf_pages):
+    """Update each enabled model once, then lead with the decision map and draw its sources."""
+    results = {}
+    for name in ('bayesian', 'conformal', 'garch'):
+        if name not in REPORT_SECTIONS:
+            continue
+        try:
+            if name == 'bayesian':
+                results[name] = bayesian_analysis(ticker)
+            elif name == 'conformal':
+                results[name] = conformal_analysis(ticker, bayesian=results.get('bayesian'))
+            else:
+                results[name] = garch_analysis(ticker, bayesian=results.get('bayesian'), conformal=results.get('conformal'))
+        except (ValueError, KeyError) as error:
+            print(f"  [{name} skipped] {error}")
+
+    cards = {name: result['summary'] for name, result in results.items() if result is not None}
+    bayesian, conformal, garch = (cards.get(key) for key in ('bayesian', 'conformal', 'garch'))
+
+    def draw(name, plot, card, *peers):
+        try:
+            plot(card, pdf_pages, *peers)
+        except (ValueError, KeyError) as error:
+            print(f"  [{name} skipped] {error}")
+
+    if 'hybrid' in REPORT_SECTIONS:
+        if bayesian and conformal and garch:
+            draw('hybrid', plot_hybrid_forecast, bayesian, conformal, garch)
+        else:
+            print('  [hybrid skipped] Requires Bayesian, conformal and GARCH forecasts.')
+    if bayesian:
+        draw('bayesian', plot_bayesian_forecast, bayesian)
+    if conformal:
+        draw('conformal', plot_conformal_forecast, conformal, bayesian)
+    if garch:
+        draw('garch', plot_garch_forecast, garch, bayesian, conformal)
 
 
 # ---------------------------------------------------------------------------
@@ -3133,23 +3372,13 @@ def FnOAnalysis(scrip_list=None, single_scrip=None, pdf_path=None,
 
             # ── Next-session forecasts share one data snapshot, never a historical report window ──
             if single_scrip:
-                bayesian = conformal = None
-                for name in ('bayesian', 'conformal', 'garch'):
-                    if name not in REPORT_SECTIONS:
-                        continue
-                    if price_data.index[-1] < OHLCdf['Date'].max():
-                        print(f"  [{name}] Skipped: the window ends {price_data.index[-1]:%Y-%m-%d}, before the "
-                              "latest stored day, and the forecast is for the session after the latest one.")
-                        continue
-                    try:
-                        if name == 'bayesian':
-                            bayesian = bayesian_analysis(Scrip, pdf_pages=pdf_pages)
-                        elif name == 'conformal':
-                            conformal = conformal_analysis(Scrip, pdf_pages=pdf_pages, bayesian=bayesian)
-                        else:
-                            garch_analysis(Scrip, pdf_pages=pdf_pages, bayesian=bayesian, conformal=conformal)
-                    except (ValueError, KeyError) as e:
-                        print(f"  [{name} skipped] {e}")
+                if price_data.index[-1] < OHLCdf['Date'].max():
+                    for name in ('hybrid', 'bayesian', 'conformal', 'garch'):
+                        if name in REPORT_SECTIONS:
+                            print(f"  [{name}] Skipped: the window ends {price_data.index[-1]:%Y-%m-%d}, before the "
+                                  "latest stored day, and the forecast is for the session after the latest one.")
+                else:
+                    _forecast_pages(Scrip, pdf_pages)
 
             # ── Swing-trading pages, on all history up to the range end ───
             swing_pages = [(name, page) for name, page in (
@@ -5310,7 +5539,7 @@ def main():
     Usage:
         python Option-OGN.py                          # PDF, all FnO
         python Option-OGN.py WTI                      # full analysis, one symbol
-        python Option-OGN.py NIFTY                    # ... pages 2-4: Bayesian, conformal, FHS-GARCH (NSE index/stock)
+        python Option-OGN.py NIFTY                    # ... pages 2-5: hybrid decision map, Bayesian, conformal, FHS-GARCH
         python Option-OGN.py WTI 250d                 # one symbol, last 250 trading days
         python Option-OGN.py WTI 350d-25d             # ... 350 back to 25 back (latest 25 excluded)
         python Option-OGN.py WTI Jan2026              # ... January 2026 (also Jan2026-Mar2026)

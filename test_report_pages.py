@@ -784,7 +784,7 @@ class MaxPainPageTests(unittest.TestCase):
 
 
 class BayesianPageTests(unittest.TestCase):
-    """Forecast pages 2 through 4 on test_bayesian_OGN's synthetic store."""
+    """Decision map and forecast pages 2 through 5 on the synthetic market store."""
 
     @classmethod
     def setUpClass(cls):
@@ -806,7 +806,7 @@ class BayesianPageTests(unittest.TestCase):
         self.data_root = self.root / 'MarketData_Parquet'
         self.fixtures.build_store(self.data_root, n=480)
 
-    def report(self, symbol='NIFTY', batch=False, forecasts=('bayesian', 'conformal', 'garch'), **options):
+    def report(self, symbol='NIFTY', batch=False, forecasts=('hybrid', 'bayesian', 'conformal', 'garch'), **options):
         """(pages in order, texts of each saved page, console) of a technical + forecasts + candlestick report."""
         frame = pd.read_parquet(self.data_root / 'Indices' / 'Processed' / 'NIFTY.parquet')
         frame = frame.assign(Date=pd.to_datetime(frame['Date']), Volume=1000.0)
@@ -834,9 +834,20 @@ class BayesianPageTests(unittest.TestCase):
                                     **options)
         return order, saved, output.getvalue()
 
-    def test_page_two_is_the_forecast_and_a_ticker_s_first_report_trains_it(self):
-        order, saved, output = self.report()
-        self.assertEqual(order, ['technical', 'bayesian', 'conformal', 'garch', 'candlesticks'])
+    def test_page_two_leads_with_one_snapshot_and_one_update_per_engine(self):
+        with patch.object(self.fixtures.bayes, 'train_and_forecast', wraps=self.fixtures.bayes.train_and_forecast) as b, \
+                patch.object(self.conformal, 'train_and_forecast', wraps=self.conformal.train_and_forecast) as c, \
+                patch.object(self.garch, 'train_and_forecast', wraps=self.garch.train_and_forecast) as g:
+            order, saved, output = self.report()
+        self.assertEqual((b.call_count, c.call_count, g.call_count), (1, 1, 1))
+        self.assertIs(c.call_args.kwargs['bundle'], g.call_args.kwargs['bundle'])
+        self.assertEqual(order, ['technical', 'hybrid', 'bayesian', 'conformal', 'garch', 'candlesticks'])
+        decision, *saved = saved
+        self.assertIn('NIFTY   /   Hybrid Forecast', decision)
+        self.assertIn('Weekly = A', decision)
+        self.assertEqual(decision.count('CQR median'), 2)
+        self.assertEqual(decision.count('Outer close span'), 1)
+        self.assertIn('Historical snapshot', decision)
         self.assertIn('Recomputing from the last scheduled retrain (2021-11-01): no saved state yet.', output)
         self.assertIn('[bayesian] forecast for 2021-11-18: A ', output)
         self.assertTrue((self.data_root / 'Bayesian' / 'Models' / 'NIFTY.npz').exists())
@@ -847,6 +858,7 @@ class BayesianPageTests(unittest.TestCase):
         self.assertIn('first run: built from the 2021-11-01 retrain', page)
         for row in logged.itertuples():
             self.assertIn(f'{float(row.p_up):.1%}', page)
+            self.assertIn(f'{float(row.p_up):.1%}', decision)
             self.assertIn(f"Bayesian   {float(row.move_low_pct):+.2f}% to {float(row.move_high_pct):+.2f}%", saved[1])
         self.assertIn('NIFTY   Conformal Forecast   |   for Thu 18 Nov 2021', saved[1])
         self.assertIn('same as A', saved[1])
@@ -856,6 +868,7 @@ class BayesianPageTests(unittest.TestCase):
         self.assertEqual(list(conformal.model), ['A', 'B'])
         for row in conformal.itertuples():
             self.assertIn(f"Median move   {row.move_median_pct:+.2f}%", saved[1])
+            self.assertIn(f"CQR median  {row.move_median_pct:+.2f}%", decision)
             self.assertIn(f"Conformal   {row.move_low_pct:+.2f}% to {row.move_high_pct:+.2f}%", saved[1])
         self.assertIn('NIFTY   FHS-GARCH Forecast   |   for Thu 18 Nov 2021', saved[2])
         self.assertIn('same as A', saved[2])
@@ -865,9 +878,11 @@ class BayesianPageTests(unittest.TestCase):
         self.assertEqual(list(garch.model), ['A', 'B'])
         for row in garch.itertuples():
             self.assertIn(f"FHS-GARCH   {row.move_low_pct:+.2f}% to {row.move_high_pct:+.2f}%", saved[2])
+            self.assertIn(f"{row.move_low_pct:+.2f}% to {row.move_high_pct:+.2f}%", decision)
         self.assertEqual(len(list((self.root / 'charts').glob('NIFTY_Analysis_*.pdf'))), 1)
 
-        order, saved, output = self.report()   # Like a second python bayesian-OGN.py NIFTY: nothing new to learn
+        order, saved, output = self.report(forecasts=('bayesian', 'conformal', 'garch'))
+        self.assertEqual(order, ['technical', 'bayesian', 'conformal', 'garch', 'candlesticks'])
         self.assertNotIn('Recomputing', output)
         self.assertIn('NIFTY: 0 session(s) added', output)
         self.assertIn('saved models plus 0 sessions', saved[0])
@@ -883,14 +898,60 @@ class BayesianPageTests(unittest.TestCase):
         self.assertFalse((self.data_root / 'Bayesian' / 'Models').exists())
 
     def test_garch_can_run_without_the_other_forecasts(self):
-        order, saved, _ = self.report(forecasts=('garch',))
+        order, saved, output = self.report(forecasts=('hybrid', 'garch'))
+        self.assertIn('[hybrid skipped]', output)
         self.assertEqual(order, ['technical', 'garch', 'candlesticks'])
         self.assertIn('GJR gamma', saved[0])
         self.assertNotIn('3-way overlap', saved[0])
         self.assertFalse((self.data_root / 'Bayesian' / 'Models').exists())
         self.assertFalse((self.data_root / 'Conformal').exists())
 
-    def test_page_four_distinguishes_overlap_disagreement_and_missing_bands(self):
+    def test_hybrid_uses_the_bayesian_gate_and_cqr_sign_not_a_midpoint_vote(self):
+        policy = dict(long_lower=0.52, short_upper=0.48, max_width=0.25)
+        for low, high, median, expected in ((0.55, 0.70, 0.001, 'Up bias'), (0.30, 0.46, -0.002, 'Down bias'),
+                                             (0.30, 0.46, 0.01, 'Conflict'), (0.54, 0.65, -0.01, 'Conflict'),
+                                             (0.53, 0.84, 0.01, 'No edge'), (0.34, 0.49, -0.02, 'No edge'),
+                                             (0.54, 0.65, 0., 'No edge')):
+            with self.subTest(low=low, high=high, median=median):
+                odds = dict(tag=self.fixtures.bayes.signal_tag(low, high), low=low, high=high)
+                self.assertEqual(self.module._hybrid_decision(odds, median, policy)[0], expected)
+
+    def test_hybrid_keeps_weekly_separate_and_does_not_blend_missing_or_mismatched_ranges(self):
+        with self.fixtures.store_root(self.root), patch.object(self.garch, 'bayes', self.fixtures.bayes), \
+                patch.object(self.conformal, 'bayes', self.fixtures.bayes):
+            base = self.fixtures.quiet(self.fixtures.bayes.train_and_forecast, 'STOCK', card=False)[0]
+            b = base['summary']
+            c, g = [self.fixtures.quiet(engine.train_and_forecast, 'STOCK', bundle=base['bundle'], card=False)[0]['summary']
+                    for engine in (self.conformal, self.garch)]
+        b['models'][0].update(move=(-0.02, 0.02), tag='GREEN', low=0.55, high=0.70, p=0.60)
+        c['models'][0].update(move=(-0.01, 0.03), median=0.002)
+        g['models'][0].update(move=(-0.04, 0.01), median=-0.01)
+        a, intraday, week = self.module.hybrid_rows(b, c, g)
+        self.assertEqual(a['call'], 'Up bias')
+        self.assertEqual(a['span'], (-0.04, 0.03))
+        self.assertEqual(intraday['call'], 'Incomplete')  # STOCK has no variation from open to close
+        self.assertIsNone(intraday['span'])
+        self.assertEqual(week['key'], 'W')
+        document = Mock()
+        self.module.plot_hybrid_forecast(b, document, c, g)
+        figure = document.savefig.call_args.args[0]
+        figure.canvas.draw()
+        renderer = figure.canvas.get_renderer()
+        boxes = [t.get_window_extent(renderer) for t in figure.texts + [
+            tick for ax in figure.axes for tick in ax.get_xticklabels()] if t.get_text()]
+        for box in boxes:
+            self.assertTrue(figure.bbox.contains(box.x0, box.y0) and figure.bbox.contains(box.x1, box.y1))
+        for first, second in itertools.combinations(boxes, 2):
+            self.assertFalse(first.overlaps(second))
+        medians = [line.get_xdata()[0] for line in figure.axes[1].lines if line.get_marker() == 'D']
+        self.assertEqual(medians, [m['median'] for m in c['models']])
+        with self.assertRaisesRegex(ValueError, 'snapshots'):
+            self.module.hybrid_rows(b, c, dict(g, symbol='OTHER'))
+        g['models'][-1]['end'] = b['session']
+        with self.assertRaisesRegex(ValueError, 'horizons'):
+            self.module.hybrid_rows(b, c, g)
+
+    def test_page_five_distinguishes_overlap_disagreement_and_missing_bands(self):
         with self.fixtures.store_root(self.root), patch.object(self.garch, 'bayes', self.fixtures.bayes):
             s = self.fixtures.quiet(self.garch.train_and_forecast, 'STOCK', card=False)[0]['summary']
         s['models'][0].update(move=(-0.01, 0.03), median=0.0)
